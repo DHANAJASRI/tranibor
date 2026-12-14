@@ -5268,6 +5268,14 @@ stories:
     size: S
     depends_on: [S63-128]
     notes: "`AgentTurnUsage` gains `cache_read_tokens`, `cache_write_tokens`, `model_calls` and `context` (a `ContextBreakdown`); the model list and the details name `model_info.provider_model`."
+  - id: S63-138
+    title: "feat(core,api,web): a tool's schema is shown without its generator's noise, and the model menu says what a change costs"
+    stream: S63
+    sprint: 8
+    priority: 1
+    size: S
+    depends_on: [S63-128]
+    notes: "`tranibor_core.tool_schemas.concise` in `BrokerTool.announcement`; the stored definition and its pin do not move; calls are checked against the stored schema."
   - id: S64-00
     title: "docs(adr): ADRs 0141 and 0142, the S64 plan, the backlog stories"
     stream: S64
