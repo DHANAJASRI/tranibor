@@ -386,6 +386,20 @@ export const shell: Record<keyof typeof english, string> = {
   "shell.accountPage.tokens": "Jetons d'accès", // lang: fr-ok
   "shell.accountPage.connectorSecrets": "Secrets de connecteur", // lang: fr-ok
   "shell.accountPage.linkedAccounts": "Comptes liés", // lang: fr-ok
+  "shell.lentSubscription.title": "Mon abonnement", // lang: fr-ok
+  "shell.lentSubscription.intro":
+    "Les exécutions dont vous êtes responsable peuvent tourner sur les exécuteurs de la plateforme avec votre abonnement Claude. Lancez `claude setup-token` sur votre machine et collez ce qu'il affiche. Le jeton est scellé, ne s'affiche plus jamais, ne sert qu'à vos propres exécutions, et vous pouvez le retirer ici.", // lang: fr-ok
+  "shell.lentSubscription.closed":
+    "Le prêt est désactivé sur ce déploiement : le jeton est toujours scellé et aucune exécution ne démarre dessus. Vous pouvez le retirer.", // lang: fr-ok
+  "shell.lentSubscription.lentSince": "Prêté depuis le {when}", // lang: fr-ok
+  "shell.lentSubscription.notLent": "Non prêté", // lang: fr-ok
+  "shell.lentSubscription.tokenFor": "Jeton de votre abonnement {subscription}", // lang: fr-ok
+  "shell.lentSubscription.lend": "Prêter", // lang: fr-ok
+  "shell.lentSubscription.replace": "Remplacer", // lang: fr-ok
+  "shell.lentSubscription.withdraw": "Retirer", // lang: fr-ok
+  "shell.lentSubscription.sealed": "Scellé. Il ne s'affiche plus.", // lang: fr-ok
+  "shell.lentSubscription.withdrawQuestion":
+    "Retirer l'abonnement {subscription} que vous avez prêté ? Plus aucune de vos exécutions ne démarrera dessus.", // lang: fr-ok
   "shell.accountPage.roles": "Rôles", // lang: fr-ok
   "shell.accountPage.preferences": "Préférences", // lang: fr-ok
   "shell.accountPage.title": "Mon compte", // lang: fr-ok
