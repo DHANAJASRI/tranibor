@@ -83,10 +83,10 @@ import type {
 } from "@tranibor/contracts/api";
 import type { Artifact } from "@tranibor/contracts/schemas";
 import { API_BASE, ApiError, fileAt, IS_MOCK, problemOf, request } from "./api";
+import type { ExportFormat } from "./artifacts";
 import { embedHeaders } from "./embed-token";
 
-/** The formats a version of an artifact is exported to (S95-03, `GET /artifacts/{id}/versions/{version}/export`). */
-export type ExportFormat = "pptx" | "docx" | "xlsx" | "md";
+export type { ExportFormat };
 
 export type {
   ArtifactGrant,

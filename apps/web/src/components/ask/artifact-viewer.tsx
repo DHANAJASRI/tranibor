@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Artifact } from "@tranibor/contracts/schemas";
 import { Bookmark, BookmarkCheck, Download, Share2 } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { ExportLinks } from "@/components/export-links";
 import { FileViewer, useObjectUrl, type Shown } from "@/components/file-viewer";
 import { PageFrame } from "@/components/page-frame";
 import { copiedOutputOf, CopiedFrom, sharedStateOf } from "@/components/person-artifacts/copied-from";
@@ -130,34 +131,26 @@ export function ArtifactVersionView({
             {t("ask.artifactRestricted")}
           </Badge>
         )}
-        <span className="ml-auto inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Download size={14} aria-hidden />
-          {markdown ? (
-            formatsOf(laidOut).map((f) => (
-              <a
-                key={f}
-                href={assistantsApi.artifactExportUrl(artifact.id, version, f)}
-                download={`${name}.${f}`}
-                aria-label={t("ask.artifactDownload", { name, format: f.toUpperCase() })}
-                className="text-primary-text"
-              >
-                {f.toUpperCase()}
-              </a>
-            ))
-          ) : page ? (
+        {markdown ? (
+          <ExportLinks
+            className="ml-auto"
+            name={name}
+            formats={formatsOf(laidOut)}
+            href={(f) => assistantsApi.artifactExportUrl(artifact.id, version, f)}
+            label={(f) => t("ask.artifactDownload", { name, format: f.toUpperCase() })}
+          />
+        ) : (
+          <span className="ml-auto inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Download size={14} aria-hidden />
             <a
-              href={assistantsApi.artifactExportUrl(artifact.id, version, "md")}
-              download={`${name}.${PAGE_EXTENSION[page]}`}
+              href={page ? assistantsApi.artifactExportUrl(artifact.id, version, "md") : assistantsApi.artifactContentUrl(artifact.id, version)}
+              download={page ? `${name}.${PAGE_EXTENSION[page]}` : true}
               className="text-primary-text"
             >
               {t("ask.artifactDownloadFile", { name })}
             </a>
-          ) : (
-            <a href={assistantsApi.artifactContentUrl(artifact.id, version)} download className="text-primary-text">
-              {t("ask.artifactDownloadFile", { name })}
-            </a>
-          )}
-        </span>
+          </span>
+        )}
       </div>
       {children}
       {markdown || page ? (

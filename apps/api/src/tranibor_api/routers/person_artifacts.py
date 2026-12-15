@@ -32,7 +32,6 @@ from tranibor_contracts import ARTIFACT_TYPES, Artifact, ArtifactProducer
 
 from ..db.models import ArtifactRecord
 from ..deps import Config, Db, Me, Pagination
-from ..documents.errors import DocumentError
 from ..errors import not_found, unprocessable
 from ..object_store import object_store
 from ..origin_guard import console_of
@@ -405,7 +404,6 @@ async def export_artifact_version(
     reader whose grant was removed is answered 404 whatever the cache holds. A reader: the published
     version only."""
     opened = await person_artifacts.readable_head(session, principal, id)
-    head = opened.head
     row = await person_artifacts.revision_for(session, opened, version)
     if row.type in artifact_pages.TYPES:
         # Its `md` is its source, whatever its layout; no Office file is laid out from it (ADR 0301 point 12).
@@ -415,25 +413,10 @@ async def export_artifact_version(
             )
         source = await content_or_conflict(object_store(), row)
         return _a_download(row, source, f"{opened.title}.{EXTENSIONS[row.type]}", "text/plain; charset=utf-8")
-    if row.type != "markdown":
-        raise unprocessable(
-            f"only a `markdown` revision is exported; this one is `{row.type}`: download its content"
-        )
-    markdown = (await content_or_conflict(object_store(), row)).decode("utf-8")
     # A reader's file is named and laid out as the published version was, not as the head is now.
     chosen = artifact_exports.format_for(opened.layout, format)
-    title = opened.title
-    try:
-        data = await artifact_exports.export(
-            markdown,
-            row.digest,
-            chosen,
-            title=title,
-            accent=await artifact_exports.accent_of(session, head.org_id),
-        )
-    except DocumentError as refusal:
-        raise unprocessable(f"this version cannot be exported to {chosen}: {refusal}") from refusal
-    return _a_download(row, data, f"{title}.{chosen}", artifact_exports.media_type_of(chosen))
+    served = await artifact_exports.download(session, object_store(), row, chosen, title=opened.title)
+    return Response(content=served.data, media_type=served.media_type, headers=served.headers)
 
 
 def _a_download(row: ArtifactRecord, data: bytes, filename: str, media_type: str) -> Response:
