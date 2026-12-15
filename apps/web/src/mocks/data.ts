@@ -138,7 +138,7 @@ import skillCatalogueFile from "./skill-catalogue.json";
 import { proceduresApi } from "./procedures";
 import { mockPage } from "./paging";
 import { DECK, MEMO, WORKBOOK } from "./office-samples";
-import { artifactSharingApi, mySharesOf, SHARED_SOURCE, type HeldArtifact } from "./artifact-sharing";
+import { artifactSharingApi, mySharesOf, SHARED_GUIDE, SHARED_SOURCE, type HeldArtifact } from "./artifact-sharing";
 
 export { peopleOpsFixtures };
 
@@ -4102,7 +4102,22 @@ function agentAccessFixture(agent: string, project: string): AgentAccess {
   };
 }
 
-/** What the demo's search finds: its projects, agents, skills, knowledge bases and connectors. */
+/**
+ * The artifacts the demo's search finds (S95-16), the latest first: those the person kept, by the title they have
+ * now, and the one shared with them, by the title it was published under, while the organisation lets it be shared.
+ */
+function mockArtifactHits(needle: string): Omit<SearchHit, "kind">[] {
+  const shared = (mockOrg as { artifacts_sharing?: string | null }).artifacts_sharing !== "off" ? [SHARED_GUIDE] : [];
+  return [
+    ...mockArtifacts.filter((a) => a.kept).map((a) => ({ key: a.id, title: a.title || a.name, detail: a.layout, layout: a.layout, at: a.updated_at })),
+    ...shared.map((a) => ({ key: a.id, title: a.title, detail: a.owner.display_name, layout: null, at: a.published_at ?? "" })),
+  ]
+    .filter((a) => a.title.toLowerCase().includes(needle))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map(({ key, title, detail, layout }) => ({ key, title, detail, layout }));
+}
+
+/** What the demo's search finds: its projects, artifacts, agents, skills, knowledge bases and connectors. */
 function mockSearch(q: string, limit: number): SearchResults {
   const needle = q.trim().toLowerCase();
   const hits = (kind: SearchHit["kind"], found: Omit<SearchHit, "kind">[]): SearchGroup[] => {
@@ -4114,6 +4129,7 @@ function mockSearch(q: string, limit: number): SearchResults {
     q,
     groups: [
       ...hits("project", projects.items.map((p) => ({ key: p.slug, title: p.name, detail: p.slug }))),
+      ...hits("artifact", mockArtifactHits(needle)),
       ...hits("agent", agents.map((a) => ({ key: a.slug, title: a.display_name, detail: a.description ?? null }))),
       ...hits("skill", skills.map((k) => ({ key: k.slug, title: k.slug, detail: k.description ?? null }))),
       ...hits("knowledge_base", knowledgeBases.map((b) => ({ key: b.slug, title: b.name, detail: b.description ?? null }))),

@@ -126,6 +126,8 @@ Claude in its public documentation):
    each in full: its patterns were written for the organisation's work, not for its person's documents. What
    others wrote is handed over inside a fence whose tags carry a marker drawn for the answer, so that a
    shared document cannot close it and speak for the platform to its reader's agent.
+   As built (S95-16): the organisation's search (ADR 0266) finds a reader's
+   artifacts by `published_title`, never by the title the head has now.
 9. **A reader sees the published version.** Sharing publishes one version (`published_version`). The versions
    the owner writes afterwards are theirs alone until they publish again. A reader gets that revision (its
    content, its exports, its digest), its producer and its provenance, and nothing else: not the discussion,

@@ -9511,3 +9511,15 @@ stories:
       - "A page loads on a click and a diagram at once; the console's JavaScript budget is unchanged and the libraries are counted apart"
       - "write_artifact takes the layouts page and diagram, and an html or mermaid output of a run is shown by the same frame"
       - "The organisation setting artifacts.pages turns every page back into a download"
+  - id: S95-16
+    title: "contract(api), feat(api,web): the search finds a person's artifacts and those shared with them"
+    stream: S95
+    sprint: 4
+    priority: 3
+    size: S
+    depends_on: [S95-07]
+    acceptance:
+      - "The search finds the caller's own artifacts by their title, and those shared with them by the title they were published under"
+      - "The caller's own are those the Artifacts page lists: one they did not keep is in its discussion, and not found here"
+      - "A title the owner wrote after publishing is not found by a reader, and an artifact with no grant is absent for everyone else, an administrator included"
+      - "A result opens the artifact's page"
