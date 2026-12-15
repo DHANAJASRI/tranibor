@@ -91,7 +91,8 @@ at the end of its retention, the artifact is erased with it. To hold on to one, 
 5. To erase one for good, tick it and press **Erase**, then confirm. Every version of it is erased.
 
 A kept artifact stays until you erase it, or until you press **Erase everything about me** in that assistant,
-which erases every artifact it wrote for you, kept or not. Keeping does not share it: nobody else reads it.
+which erases every artifact it wrote for you, kept or not, and every output of a ticket you shared, whichever
+assistant you ask. Keeping does not share it: nobody else reads it.
 
 #### Share an artifact
 
@@ -117,6 +118,10 @@ still see the version you published. Open **Share** on the new version: the dial
 the new one was made from. Press **Publish version** to show them that one instead.
 
 A shared artifact stays kept. To stop keeping it, remove everyone who reads it first.
+
+An output of a ticket is shared the same way, from the ticket: see
+[Share an output outside the project](work-items.md#share-an-output-outside-the-project). Your copy of it is on your
+**Artifacts** page, with a link back to the ticket.
 
 #### Read what others shared with you
 

@@ -6548,9 +6548,9 @@ export type SubjectErasure = {
   conversations_deleted?: number;
   /** The artifacts of the task runs whose reads were about the subject, deleted. */
   task_artifacts_erased?: number;
-  /** `export`: how many revisions of people's artifacts an erasure would delete (ADR 0295 point 12). A number, never a list: an artifact is its owner's alone. */
+  /** `export`: how many revisions of people's artifacts an erasure would delete, the copies of the outputs of the task runs that read about the subject included (ADR 0295 points 12 and 14). A number, never a list: an artifact is its owner's alone. */
   person_artifact_revisions?: number;
-  /** `erase`: the revisions of people's artifacts written in a discussion once it had read about the subject, deleted. */
+  /** `erase`: the revisions of people's artifacts written in a discussion once it had read about the subject, and the copies of the outputs of the task runs that read about it, deleted. */
   person_artifact_revisions_erased?: number;
   /** `erase`: of the artifacts those revisions belonged to, those left with no revision, deleted with their grants. */
   person_artifacts_erased?: number;
@@ -6561,7 +6561,7 @@ export type UserErasure = {
   memory_stores: number;
   memory_facts: number;
   memory_profiles: number;
-  /** What the other holders of a person's data removed, by name: `connected_accounts`, `delegations`, `task_subscriptions`, `task_artifacts`, and of the person's artifacts (ADR 0295 point 12) `artifacts`, `artifact_revisions`, `artifact_files`, `artifact_grants`, `artifact_grants_received`, `artifact_reads`. */
+  /** What the other holders of a person's data removed, by name: `connected_accounts`, `delegations`, `task_subscriptions`, `task_artifacts`, and of the person's artifacts (ADR 0295 points 12 and 14) `artifacts`, `artifact_copies` (copies of work items' outputs, in the whole organisation), `artifact_revisions`, `artifact_files`, `artifact_grants`, `artifact_grants_received`, `artifact_reads`. */
   others?: {
     [key: string]: number;
   };
@@ -8929,10 +8929,58 @@ export type RunEventPage = {
   meta: PageMeta;
 };
 
-/** One page of a work item's artifact revisions, by name then version (ADR 0206). */
+/** One page of the revisions of an artifact a person holds, the newest first (ADR 0206). */
 export type ArtifactPage = {
   items: Array<Artifact>;
   meta: PageMeta;
+};
+
+/** One page of a work item's artifact revisions, by name then version (ADR 0206). */
+export type WorkItemArtifactPage = {
+  items: Array<Artifact>;
+  /** S95-11 (ADR 0295 §14): which of the outputs on this page the CALLER shares; empty for a machine account. Never that another person shares one. */
+  my_shares?: Array<MyArtifactShare>;
+  /** S95-11: the slug of the work item's organisation: whose members and projects an output is shared with, and whose `artifacts.sharing` decides. */
+  org?: string;
+  meta: PageMeta;
+};
+
+/** The caller's own share of a work item's output (S95-11): their artifact, and the version of the WORK ITEM's output its readers read. */
+export type MyArtifactShare = {
+  /** The output's name. */
+  output: string;
+  /** The caller's artifact: `GET /artifacts/{id}`, its grants, its erasure. */
+  artifact_id: string;
+  /** The work item's version its readers read; null when none is published. */
+  published_version?: number | null;
+  /** Its readers read nothing: a restricted base marked the work item since it was published (ADR 0114). Its owner confirms the version, or publishes another. */
+  suspended?: boolean;
+};
+
+/** The work item's output an artifact was copied from (S95-11, ADR 0295 §14), told to its OWNER only: a reader is told "an output of a ticket". The five fields that name the work item are null once its owner no longer reads it: what is published stays shared, and nothing more is shared or published from it. The versions are the work item's, which the artifact's do not follow. */
+export type ArtifactTicketSource = {
+  output: string;
+  /** Whether its owner reads the work item now. */
+  readable: boolean;
+  work_item_id?: string | null;
+  key?: string | null;
+  title?: string | null;
+  /** The slug of the work item's project. */
+  project?: string | null;
+  /** The work item's latest version of the output. */
+  latest_version?: number | null;
+  /** The work item's version the artifact's latest revision copies. */
+  version?: number | null;
+  /** The work item's version its readers read. */
+  published_version?: number | null;
+  /** Its readers read nothing: a restricted base marked the work item since it was published. */
+  suspended?: boolean;
+};
+
+/** What sharing a work item's output made (S95-11): the caller's artifact, and who reads it. */
+export type SharedOutput = {
+  artifact: ArtifactHead;
+  grants: ArtifactGrants;
 };
 
 /** A named output a person holds (S95-02, ADR 0295), with what its latest revision is; never a content. */
@@ -8947,8 +8995,10 @@ export type ArtifactHead = {
   title?: string | null;
   /** How the content is laid out: a fact of display, not a type. */
   layout?: "document" | "slides" | "sheet" | null;
-  /** The id of the discussion that first wrote it; it may name a discussion that no longer exists. */
+  /** The id of the discussion that first wrote it; it may name a discussion that no longer exists. For a copy of a work item's output (S95-11), `work-item:<id>`. */
   origin: string;
+  /** S95-11 (ADR 0295 §14): the ticket's output it was copied from; null for what an assistant wrote. A reader is not told it. */
+  source?: ArtifactTicketSource | null;
   /** S95-04: whether the discussion `origin` names still exists; false once it was erased, which only a kept artifact outlives. */
   origin_exists?: boolean;
   /** S95-04 (ADR 0295 §6): whether its owner kept it. A kept artifact outlives its discussion; one that is not is erased with it. */
@@ -9007,6 +9057,8 @@ export type ArtifactHeadDetail = {
   title?: string | null;
   layout?: "document" | "slides" | "sheet" | null;
   origin: string;
+  /** S95-11 (ADR 0295 §14): the ticket's output it was copied from; null for what an assistant wrote. A reader is not told it. */
+  source?: ArtifactTicketSource | null;
   /** S95-04: whether the discussion `origin` names still exists; false once it was erased, which only a kept artifact outlives. */
   origin_exists?: boolean;
   /** S95-04 (ADR 0295 §6): whether its owner kept it. A kept artifact outlives its discussion; one that is not is erased with it. */
@@ -9116,9 +9168,12 @@ export type ArtifactGrantCreate = {
   confirm_restricted?: boolean;
 };
 
-/** The version the readers read from now on (S95-06, ADR 0295 §9). */
+/** The version the readers read from now on (S95-06, ADR 0295 §9): one of `version` and `source_version`, not both (422). */
 export type ArtifactPublish = {
-  version: number;
+  /** One of the artifact's own versions. */
+  version?: number | null;
+  /** S95-11 (ADR 0295 §14): for a copy of a work item's output, a version of the WORK ITEM's, copied first. */
+  source_version?: number | null;
   /** The second confirmation a restricted version takes (ADR 0295 §10). */
   confirm_restricted?: boolean;
 };
@@ -9130,7 +9185,7 @@ export type ArtifactSharingRefused = {
   status: number;
   detail?: string;
   instance?: string;
-  code: "sharing_off" | "restricted_not_shared" | "restricted_confirmation_required" | "already_published" | "too_many_grants" | "nothing_to_share" | "not_shared";
+  code: "sharing_off" | "restricted_not_shared" | "restricted_confirmation_required" | "already_published" | "too_many_grants" | "nothing_to_share" | "not_shared" | "source_not_readable" | "not_a_person" | "organisation_role_required";
   /** The version the refusal is about, when it is about one. */
   version?: number;
   /** With `already_published`: the version that is published. */
@@ -9139,14 +9194,14 @@ export type ArtifactSharingRefused = {
   restricted_sources?: Array<string>;
 };
 
-/** The body of a refused `unkeepArtifact` (S95-04, S95-06): `code` says which of the two reasons it is. */
+/** The body of a refused `unkeepArtifact` (S95-04, S95-06): `code` says which reason it is. */
 export type ArtifactKeepRefused = {
   type: string;
   title: string;
   status: number;
   detail?: string;
   instance?: string;
-  code: "shared" | "discussion_gone";
+  code: "shared" | "discussion_gone" | "from_a_work_item";
 };
 
 /** One page of a work item's timeline, oldest first (ADR 0206). */
@@ -9838,7 +9893,7 @@ export interface Operations {
   listTrackerIdentities: { method: "GET"; path: "/orgs/{org}/members/{user_id}/tracker-identities"; body: never; response: Array<TrackerIdentity> };
   listTriggers: { method: "GET"; path: "/projects/{id}/triggers"; body: never; response: TriggerPage };
   listUsableModels: { method: "GET"; path: "/orgs/{org}/models/usable"; body: never; response: UsableModelPage };
-  listWorkItemArtifacts: { method: "GET"; path: "/work-items/{id}/artifacts"; body: never; response: ArtifactPage };
+  listWorkItemArtifacts: { method: "GET"; path: "/work-items/{id}/artifacts"; body: never; response: WorkItemArtifactPage };
   listWorkItemResponsibility: { method: "GET"; path: "/work-items/{id}/responsibility"; body: never; response: WorkItemResponsibilityPage };
   listWorkItems: { method: "GET"; path: "/projects/{id}/work-items"; body: never; response: WorkItemPage };
   listWorkflowAgents: { method: "GET"; path: "/projects/{id}/workflow-agents"; body: never; response: WorkflowAgentPage };
@@ -10006,6 +10061,7 @@ export interface Operations {
   setTrackerIdentity: { method: "PUT"; path: "/orgs/{org}/members/{user_id}/tracker-identities/{tracker}"; body: TrackerIdentityPut; response: TrackerIdentity };
   settleAction: { method: "POST"; path: "/projects/{id}/actions/{action_id}/settlement"; body: ActionSettlementRequest; response: Action };
   shareArtifact: { method: "POST"; path: "/artifacts/{id}/grants"; body: ArtifactGrantCreate; response: ArtifactGrants };
+  shareWorkItemArtifact: { method: "POST"; path: "/work-items/{id}/artifacts/{ref}/share"; body: ArtifactGrantCreate; response: SharedOutput };
   shareWorkflow: { method: "POST"; path: "/orgs/{org}/workflow-catalogue"; body: WorkflowShare; response: WorkflowCatalogueEntry };
   shredTemporalKeys: { method: "POST"; path: "/orgs/{org}/temporal-keys/shredding"; body: TemporalKeyShredding; response: TemporalKeysShredded };
   signInAsOwner: { method: "POST"; path: "/auth/owner"; body: OwnerTicketExchange; response: void };

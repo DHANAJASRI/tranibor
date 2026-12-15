@@ -31,6 +31,12 @@ after. A head whose `kept_at` is set is left. Keeping is its owner's gesture (S9
 artifact would then belong to nothing and never be erased, and while the artifact is shared, since its
 readers would lose it with the discussion and no `artifact.unshare` would say so.
 
+A head may also be a COPY of a work item's output (S95-11, §14; `services.shared_outputs` decides who makes
+one): `source_work_item_id` names the work item, each revision the `source_version` it copies and, as
+`restricted`, the work item's mark when it was copied. It follows every rule above, and one more: nobody but
+its owner reads it once the work item is marked after the published copy was made, until the owner confirms
+it again (`restated`). It does not outlive its work item: `erase_copies`.
+
 What a reader is shown of the head is what it was when its version was published (`published_title`,
 `published_layout`, set by `set_published`): a later write moves `title` and `layout`, the owner's.
 
@@ -40,7 +46,11 @@ the head is created): `erase_of_person` erases every head a person owns that the
 wrote, kept or not, shared or not, then what names that person on other people's artifacts of the
 installation (the grants, their first-read marks); `erase_of_subject` erases the revisions written in a
 discussion once it had read about a subject, and what is left of their heads says what a reader then gets.
-`purge_orphans` is the retention's: a head nobody kept whose discussion is gone belongs to nothing, and goes.
+A COPY of a work item's output belongs to no installation: the erasure by user takes every copy the person
+holds in the organisation, whichever assistant it is asked of, and the erasure by subject the copies of the
+work items whose reads were about the subject, whoever holds them.
+`purge_orphans` is the retention's: a head nobody kept whose discussion is gone belongs to nothing, and goes;
+so is `purge_left_copies`: a copy whose owner left the organisation thirty days ago.
 Every erasure deletes the bytes first and the rows after, and deletes nothing when the object store refuses.
 """
 
@@ -53,10 +63,10 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
-from tranibor_adapters.storage import ObjectStore, ObjectStoreError
+from tranibor_adapters.storage import ObjectNotFoundError, ObjectStore, ObjectStoreError
 from tranibor_contracts import (
     ARTIFACT_NAME_PATTERN,
     ARTIFACT_TYPES,
@@ -89,9 +99,15 @@ from ..keyset import keyset_page
 from ..logging import get_logger
 from ..rbac import Principal
 from ..schemas import PageMeta
-from . import artifact_access
+from . import artifact_access, work_item_access
 from .artifact_access import Access, Shared
-from .artifacts import SAVED_BY_ASSISTANT, record_for_head
+from .artifacts import (
+    SAVED_BY_ASSISTANT,
+    content_or_conflict,
+    is_same_revision,
+    record_for_head,
+    sent_by_caller,
+)
 
 if TYPE_CHECKING:  # `deps` imports the services
     from ..deps import Page
@@ -104,8 +120,9 @@ MAX_REVISION_BYTES = 10 * 1024 * 1024
 #: How an output is laid out: a fact of display, not a type (ADR 0295 §4).
 LAYOUTS = ("document", "slides", "sheet")
 TITLE_CHARS = 300
-#: How long after its last write the retention erases a head nobody kept whose discussion is gone: the
-#: retention of a discussion that names none (`conversation_turns.DEFAULT_RETENTION_DAYS`).
+#: How long after its last write the retention erases a head nobody kept whose discussion is gone, and how
+#: long after its owner left the organisation it erases a copy: the retention of a discussion that names none
+#: (`conversation_turns.DEFAULT_RETENTION_DAYS`).
 ORPHAN_AFTER_DAYS = 30
 #: How many such heads one pass of the retention erases.
 ORPHAN_BATCH = 500
@@ -117,6 +134,12 @@ _NAME = re.compile(ARTIFACT_NAME_PATTERN)
 #: The codes of the two refusals of `unkeep_head` (409), for a page that says which one it is.
 STILL_SHARED = "shared"
 DISCUSSION_GONE = "discussion_gone"
+#: ... and of a copy of a work item's output, which no discussion wrote.
+FROM_A_WORK_ITEM = "from_a_work_item"
+
+#: The `origin` and the producer of a copy of a work item's output (S95-11): `work-item:<id>`, its owner's to
+#: read. A reader is told the prefix's kind alone (`routers/person_artifacts.py`).
+COPIED_FROM_ITEM = "work-item:"
 
 
 class ArtifactRefusedError(ValueError):
@@ -126,6 +149,26 @@ class ArtifactRefusedError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """The version of a work item's output a revision copies."""
+
+    work_item_id: str
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class Copied:
+    """A copy of a work item's output: its head, the revision that copies the version asked for, and the key
+    of the object written for it when no other revision of the head named it (`forget_bytes`, which reads
+    `head_id`: a head whose transaction went back holds no id any more)."""
+
+    head: ArtifactHead
+    revision: ArtifactRecord
+    head_id: str
+    stored: str | None = None
 
 
 class BytesNotErasedError(ApiError):
@@ -148,6 +191,14 @@ class Erased:
     files: int = 0
     #: The grants that went with the heads.
     grants: int = 0
+
+    def __add__(self, other: Erased) -> Erased:
+        return Erased(
+            heads=self.heads + other.heads,
+            revisions=self.revisions + other.revisions,
+            files=self.files + other.files,
+            grants=self.grants + other.grants,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,21 +307,26 @@ def _checked_bytes(name: str, type_: str, layout: str | None, content: Any, data
     return raw
 
 
-async def _named(session: AsyncSession, owner_user_id: str, origin: str, name: str) -> ArtifactHead | None:
+async def _named(
+    session: AsyncSession, owner_user_id: str, origin: str, name: str, *, lock: bool = False
+) -> ArtifactHead | None:
     """The head a write adds a revision to, held against an erasure until the write commits: an erasure
     under way is waited for, and then there is no such head any more (the write makes a new one), so that no
-    bytes are put under a head that is going (S95-08)."""
-    return (
-        await session.execute(
-            select(ArtifactHead)
-            .where(
-                ArtifactHead.owner_user_id == owner_user_id,
-                ArtifactHead.origin == origin,
-                ArtifactHead.name == name,
-            )
-            .with_for_update(read=True, key_share=True)
-        )
-    ).scalar_one_or_none()
+    bytes are put under a head that is going (S95-08).
+
+    `lock` holds it whole, as `lock_head` does, in the statement that finds it: a copy is published in the
+    transaction that writes it, and two transactions that both held the weaker lock first would each wait
+    for the other."""
+    query = select(ArtifactHead).where(
+        ArtifactHead.owner_user_id == owner_user_id,
+        ArtifactHead.origin == origin,
+        ArtifactHead.name == name,
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    else:
+        query = query.with_for_update(read=True, key_share=True)
+    return (await session.execute(query)).scalar_one_or_none()
 
 
 async def _installation_of(session: AsyncSession, owner_user_id: str, origin: str) -> str | None:
@@ -297,10 +353,13 @@ async def _head_for_write(
     name: str,
     layout: str | None,
     title: str | None,
+    source_work_item_id: str | None = None,
 ) -> ArtifactHead:
-    """The head of this name in this discussion, created on the first write. Two first writes that race keep
-    one: the unique constraint decides."""
-    head = await _named(session, owner_user_id, origin, name)
+    """The head of this name in this discussion, or copied from this work item, created on the first write.
+    Two first writes that race keep one: the unique constraint decides. A copy's head is returned held
+    (`_named`), by the lookup and after a lost race alike: a copy is published in the same transaction."""
+    lock = source_work_item_id is not None
+    head = await _named(session, owner_user_id, origin, name, lock=lock)
     if head is not None:
         if layout is not None:
             head.layout = layout
@@ -316,7 +375,10 @@ async def _head_for_write(
     ).scalar_one()
     if held >= MAX_HEADS:
         raise ArtifactRefusedError(
-            "too_many", f"this discussion already holds {held} artifacts, its maximum: write to one of them"
+            "too_many",
+            f"this discussion already holds {held} artifacts, its maximum: write to one of them"
+            if source_work_item_id is None
+            else f"you already hold a copy of {held} outputs of this work item, the maximum: erase one first",
         )
     head = ArtifactHead(
         org_id=org_id,
@@ -326,13 +388,14 @@ async def _head_for_write(
         name=name,
         layout=layout,
         title=title[:TITLE_CHARS] if title is not None else None,
+        source_work_item_id=source_work_item_id,
     )
     try:
         async with session.begin_nested():
             session.add(head)
             await session.flush()
     except IntegrityError:
-        raced = await _named(session, owner_user_id, origin, name)
+        raced = await _named(session, owner_user_id, origin, name, lock=lock)
         if raced is None:
             raise
         return raced
@@ -354,6 +417,7 @@ async def write_revision(  # noqa: PLR0913 - what a revision is, keyword-only
     title: str | None = None,
     provenance: dict[str, Any] | None = None,
     restricted: bool = False,
+    source: Source | None = None,
 ) -> tuple[ArtifactHead, ArtifactRecord]:
     """Writes one revision of the output `name` of the discussion `origin`, for its owner; the head is created
     on the first write. An inline type (`markdown`, `json`) takes `content`, a file type takes `data`.
@@ -363,7 +427,8 @@ async def write_revision(  # noqa: PLR0913 - what a revision is, keyword-only
     `provenance` and `restricted` are what the new revision records of where it comes from (S95-05, ADR 0295
     §10; `artifact_provenance.snapshot` for a discussion's): data the caller gives, none for a write outside
     a discussion. They are kept on a new row only: a content written again answers the revision it already
-    is, with the snapshot taken when that one was written.
+    is, with the snapshot taken when that one was written. `source` is the version of a work item's output
+    the revision copies (`copy_output`).
     Refused (`ArtifactRefusedError`, nothing written): a name, a type or a layout that is not one, a content
     that is not its type, more than `MAX_REVISION_BYTES`, or a 51st output in the discussion. A store that
     refuses the bytes raises `ObjectStoreError` and leaves no head behind.
@@ -381,9 +446,11 @@ async def write_revision(  # noqa: PLR0913 - what a revision is, keyword-only
             name=name,
             layout=layout,
             title=title,
+            source_work_item_id=source.work_item_id if source else None,
         )
         previous = await latest_of(session, head)
-        if previous is not None and previous.digest == digest:
+        copied = source.version if source else None
+        if previous is not None and is_same_revision(previous, digest, copied, restricted):
             await session.flush()
             return head, previous
         key = url = None
@@ -398,16 +465,258 @@ async def write_revision(  # noqa: PLR0913 - what a revision is, keyword-only
             type_=type_,
             digest=digest,
             size=len(raw),
-            producer=f"{SAVED_BY_ASSISTANT}{origin}",
+            producer=origin if source else f"{SAVED_BY_ASSISTANT}{origin}",
             content=content if entry.inline else None,
             key=key,
             url=url,
             provenance=provenance,
             restricted=restricted,
+            source_version=copied,
         )
         head.updated_at = utcnow()  # what the listing sorts on: the last write
         await session.flush()
     return head, row
+
+
+# -- a copy of a work item's output -------------------------------------------------------------------------
+
+
+#: What a copy says it was made from, to its readers as to its owner: an output of a work item, by the
+#: output's name. Never the work item's key, title, project or id: those are the project's. Its owner reads
+#: which one from `services.shared_outputs.sources_of`, which asks whether they still read it.
+COPY_LABEL = "an output of a ticket"
+COPY_LABEL_KEY = "shell.artifacts.from.ticketOutput"
+
+
+def _made_from_an_output(name: str, restricted: bool) -> dict[str, Any]:
+    source = {
+        "kind": "platform",
+        "ref": {"type": "artifact", "name": name},
+        "label": f"{COPY_LABEL}: {name}",
+        "label_key": COPY_LABEL_KEY,
+        "label_params": {"name": name},
+        "restricted": restricted,
+    }
+    return {"sources": [source], "truncated": False, "tainted": False}
+
+
+def refuse_what_is_not_shared(row: ArtifactRecord) -> None:
+    """Refuses, before anything is read or written, a revision of a work item that no copy is made of
+    (`ArtifactRefusedError`): a file a caller handed to the work item, which is no output of it; a value the
+    work item is judged by or the branch's diff, whose types a person's artifact does not have; and more
+    than `MAX_REVISION_BYTES`."""
+    if sent_by_caller(row):
+        raise ArtifactRefusedError(
+            "handed", f"`{row.name}` was handed to the work item: it is an input, not one of its outputs"
+        )
+    if row.type not in ARTIFACT_TYPES or row.type in _NOT_A_PERSONS:
+        raise ArtifactRefusedError("type", f"a `{row.type}` output is read on its work item, and not shared")
+    if row.size > MAX_REVISION_BYTES:
+        limit = MAX_REVISION_BYTES // 1048576
+        raise ArtifactRefusedError(
+            "too_large", f"an output of at most {limit} MiB is shared: this one is {row.size} bytes"
+        )
+
+
+async def _keys_of(session: AsyncSession, head: ArtifactHead) -> set[str]:
+    """The objects the head's revisions name."""
+    rows = await session.execute(
+        select(ArtifactRecord.storage_key).where(
+            ArtifactRecord.head_id == head.id, ArtifactRecord.storage_key.is_not(None)
+        )
+    )
+    return {key for key in rows.scalars() if key}
+
+
+async def copy_output(
+    session: AsyncSession,
+    store: ObjectStore,
+    row: ArtifactRecord,
+    *,
+    owner_user_id: str,
+    work_item_id: str,
+    restricted: bool,
+) -> Copied:
+    """Copies one version of a work item's output to the head `owner_user_id` has for it, created on the
+    first copy: the same content, type and digest, its bytes under the head's own key. `restricted` is the
+    work item's mark now. A version already copied under the same mark is answered as it is, its file written
+    again when the store no longer has it. The head is held until the transaction ends.
+
+    The source's digest is checked again first (409 as its own content route): what was altered behind the
+    platform is not copied. Who may share it was decided by the caller (`services.shared_outputs`)."""
+    refuse_what_is_not_shared(row)
+    data = await content_or_conflict(store, row)
+    inline = ARTIFACT_TYPES[row.type].inline
+    # An assistant's note is Markdown kept in the object store: its copy is a value, like any Markdown.
+    try:
+        value = row.content if row.storage_key is None or not inline else data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ArtifactRefusedError("content", f"`{row.name}` is not text: it is not shared") from error
+    origin = f"{COPIED_FROM_ITEM}{work_item_id}"
+    async with session.begin_nested():  # a head made for a copy that is not written goes with it
+        head = await _head_for_write(
+            session,
+            org_id=row.org_id,
+            owner_user_id=owner_user_id,
+            origin=origin,
+            name=row.name,
+            layout=None,
+            title=None,
+            source_work_item_id=work_item_id,
+        )
+        # Read once the head is held: what another request was writing is committed or gone.
+        before = await _keys_of(session, head)
+        held = await _copy_of(session, head, row.version, row.digest, restricted)
+        if held is not None:
+            if await misses_its_file(store, held):
+                await put_back(store, held, data)
+            return Copied(head, held, head.id)
+        _, copy = await write_revision(
+            session,
+            store,
+            org_id=row.org_id,
+            owner_user_id=owner_user_id,
+            origin=origin,
+            name=row.name,
+            type_=row.type,
+            content=value if inline else None,
+            data=None if inline else data,
+            provenance=_made_from_an_output(row.name, restricted),
+            restricted=restricted,
+            source=Source(work_item_id, row.version),
+        )
+    fresh = copy.storage_key is not None and copy.storage_key not in before
+    return Copied(head, copy, head.id, copy.storage_key if fresh else None)
+
+
+async def misses_its_file(store: ObjectStore, copy: ArtifactRecord) -> bool:
+    """Whether the store no longer has the object a revision names: there is a row, and nothing to read. An
+    object that is there and was altered is not one that is missing: its readers are refused (409)."""
+    if copy.storage_key is None:
+        return False
+    try:
+        await store.get(copy.storage_key)
+    except ObjectNotFoundError:
+        return True
+    return False
+
+
+async def put_back(store: ObjectStore, copy: ArtifactRecord, data: bytes) -> None:
+    """Writes again the object a copy names, from the bytes of the version it copies: the same digest, which
+    the caller has just checked (`content_or_conflict`)."""
+    if copy.storage_key is not None:
+        await store.put(copy.storage_key, data, copy.media_type)
+
+
+async def _copy_of(
+    session: AsyncSession, head: ArtifactHead, source_version: int | None, digest: str, restricted: bool
+) -> ArtifactRecord | None:
+    """The head's revision that copies this version under this mark, if it holds one."""
+    return (
+        await session.execute(
+            select(ArtifactRecord)
+            .where(
+                ArtifactRecord.head_id == head.id,
+                ArtifactRecord.source_version == source_version,
+                ArtifactRecord.digest == digest,
+                ArtifactRecord.restricted.is_(restricted),
+            )
+            .order_by(ArtifactRecord.version.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def restated(session: AsyncSession, head: ArtifactHead, revision: ArtifactRecord) -> ArtifactRecord:
+    """The copy `revision`, once its work item is marked: the same content as a RESTRICTED revision, the one
+    that exists or the head's next. A row never changes, and this one was made before the mark: what its
+    owner confirms is published as what it now is. Called by `artifact_grants` once it was confirmed."""
+    if revision.restricted:
+        return revision
+    held = await _copy_of(session, head, revision.source_version, revision.digest, True)
+    if held is not None:
+        return held
+    row = await record_for_head(
+        session,
+        org_id=head.org_id,
+        head_id=head.id,
+        name=revision.name,
+        type_=revision.type,
+        digest=revision.digest,
+        size=revision.size,
+        producer=revision.run_id,
+        content=revision.content,
+        key=revision.storage_key,
+        url=revision.storage_url,
+        provenance=_made_from_an_output(revision.name, True),
+        restricted=True,
+        source_version=revision.source_version,
+    )
+    head.updated_at = utcnow()
+    await session.flush()
+    return row
+
+
+async def forget_bytes(session: AsyncSession, store: ObjectStore, copied: Copied) -> None:
+    """Deletes the object a copy wrote, when what it was written for is refused after all and the rows of it
+    are gone, unless a revision names it. Two versions of one output that say the same thing are ONE object,
+    and the rollback gave the head back: another request may have published those bytes since. So the head is
+    held again, and whoever comes to write them waits until they are deleted. A head that went back too was
+    nobody else's, and nor is its key. Never hides the refusal; in doubt, the object stays."""
+    if copied.stored is None:
+        return
+    try:
+        await session.execute(
+            select(ArtifactHead.id).where(ArtifactHead.id == copied.head_id).with_for_update()
+        )
+        named = await session.execute(
+            select(ArtifactRecord.id)
+            .where(ArtifactRecord.head_id == copied.head_id, ArtifactRecord.storage_key == copied.stored)
+            .limit(1)
+        )
+        if named.first() is None:
+            await store.delete(copied.stored)
+    except (ObjectStoreError, SQLAlchemyError) as error:
+        log.warning("person_artifacts.copy_not_forgotten", error=str(error)[:200])
+
+
+async def copies_of(session: AsyncSession, principal: Principal, work_item_id: str) -> list[ArtifactHead]:
+    """The heads `principal` owns that copy an output of this work item: at most one per output name. Their
+    own only: nothing says that another person shares the same output."""
+    heads = (
+        await session.execute(
+            select(ArtifactHead)
+            .where(
+                ArtifactHead.source_work_item_id == work_item_id,
+                ArtifactHead.owner_user_id == principal.user_id,
+            )
+            .order_by(ArtifactHead.name)
+        )
+    ).scalars()
+    return [head for head in heads if artifact_access.readable(principal, head) is Access.OWNER]
+
+
+async def copied_versions(
+    session: AsyncSession, heads: Sequence[ArtifactHead]
+) -> dict[str, dict[int, tuple[int | None, bool]]]:
+    """For each of these heads, its revisions by number: the version of the work item's output it copies, and
+    whether it is restricted. Numbers only, of heads a door returned to their owner."""
+    ids = [head.id for head in heads]
+    found: dict[str, dict[int, tuple[int | None, bool]]] = {head_id: {} for head_id in ids}
+    if not ids:
+        return found
+    rows = await session.execute(
+        select(
+            ArtifactRecord.head_id,
+            ArtifactRecord.version,
+            ArtifactRecord.source_version,
+            ArtifactRecord.restricted,
+        ).where(ArtifactRecord.head_id.in_(ids))
+    )
+    for head_id, version, source_version, restricted in rows.tuples():
+        if head_id is not None:
+            found[head_id][version] = (source_version, bool(restricted))
+    return found
 
 
 # -- reading ------------------------------------------------------------------------------------------------
@@ -459,8 +768,8 @@ async def _shared(
 ) -> dict[str, Shared]:
     """What `artifact_access.readable` is told of each head that is not the caller's own: its
     organisation's slug and setting, the grants that name the caller, its published revision (columns
-    only, never its inline content), and whether its owner still holds a role in its organisation. Four
-    queries, however many heads."""
+    only, never its inline content), whether its owner still holds a role in its organisation, and for a copy
+    whether its work item is marked now. A fixed number of queries, however many heads."""
     naming = _naming(principal, organisations)
     if not heads or naming is None:
         return {}
@@ -500,6 +809,10 @@ async def _shared(
             )
         ).tuples()
     )
+    # A copy of a work item's output is read while the work item is not marked since (S95-11, ADR 0114).
+    marked = await work_item_access.marks(
+        session, {head.source_work_item_id for head in heads if head.source_work_item_id}
+    )
     return {
         head.id: Shared(
             org=slugs[head.org_id],
@@ -507,6 +820,7 @@ async def _shared(
             grants=grants.get(head.id, ()),
             published=published.get(head.id),
             owner_is_member=(head.owner_user_id, head.org_id) in members,
+            source_marked=marked.get(head.source_work_item_id or ""),
         )
         for head in heads
         if head.org_id in slugs and head.org_id in settings
@@ -795,6 +1109,11 @@ async def shown(session: AsyncSession, head: ArtifactHead) -> Listed:
     return (await _listed(session, [head]))[0]
 
 
+async def shown_all(session: AsyncSession, heads: Sequence[ArtifactHead]) -> list[Listed]:
+    """Several heads a door returned, as a listing shows them, in the order given."""
+    return await _listed(session, list(heads))
+
+
 async def latest_of(session: AsyncSession, head: ArtifactHead) -> ArtifactRecord | None:
     """The head's latest revision, or `None` before its first."""
     return (
@@ -900,9 +1219,18 @@ async def keep_head(
 async def lock_head(session: AsyncSession, head: ArtifactHead) -> None:
     """Holds the head until the transaction ends, and reads it again: sharing, unsharing and publishing one
     artifact happen one after the other, so that a share and the removal of the last grant cannot leave a
-    grant with nothing published. SQLite has one writer already."""
-    await session.execute(select(ArtifactHead.id).where(ArtifactHead.id == head.id).with_for_update())
-    await session.refresh(head)
+    grant with nothing published. 404 for one that was erased meanwhile. A copy's work item is held first,
+    against its erasure (`work_item_access.hold_for_a_copy`). SQLite has one writer already."""
+    if head.source_work_item_id is not None:
+        await work_item_access.hold_for_a_copy(session, head.source_work_item_id)
+    held = await session.execute(
+        select(ArtifactHead)
+        .where(ArtifactHead.id == head.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if held.scalar_one_or_none() is None:
+        raise not_found("Artifact", head.id)
 
 
 async def lock_heads(session: AsyncSession, head_ids: Sequence[str]) -> None:
@@ -978,7 +1306,8 @@ async def unkeep_head(session: AsyncSession, head: ArtifactHead, principal: Prin
     Refused (409, `shared`) while a grant names anyone: sharing keeps, and an artifact that went with its
     discussion would be taken from its readers with no `artifact.unshare` to say so; its owner stops
     sharing it first. Refused (409, `discussion_gone`) once the discussion is gone: the artifact would
-    belong to nothing, and nothing would ever erase it. Its owner erases it instead."""
+    belong to nothing, and nothing would ever erase it. Its owner erases it instead. Refused for the same
+    reason (409, `from_a_work_item`) for a copy of a work item's output."""
     _the_owners(principal, head)
     await lock_head(session, head)  # a share that commits meanwhile is seen, not missed
     if head.kept_at is None:
@@ -989,6 +1318,12 @@ async def unkeep_head(session: AsyncSession, head: ArtifactHead, principal: Prin
             "this artifact is shared, and a shared artifact is kept: stop sharing it first "
             f"(`DELETE /artifacts/{head.id}/grants/{{grant_id}}`)",
             extra={"code": STILL_SHARED},
+        )
+    if head.source_work_item_id is not None:
+        raise conflict(
+            "this artifact is a copy of a ticket's output, which no discussion wrote: it stays kept "
+            f"until you erase it (`DELETE /artifacts/{head.id}`)",
+            extra={"code": FROM_A_WORK_ITEM},
         )
     if (head.origin, head.owner_user_id) not in await _discussions_that_exist(session, [head]):
         raise conflict(
@@ -1133,26 +1468,46 @@ async def erase_of_conversation(
 
 
 def _written_by(installation: AssistantInstallation) -> Any:
-    """The heads the installation's discussions wrote, in SQL: every statement of an erasure names it."""
+    """The heads the installation's discussions wrote, in SQL: every statement of an erasure by subject
+    names it."""
     return and_(ArtifactHead.org_id == installation.org_id, ArtifactHead.installation_id == installation.id)
 
 
+def _reached_by_user(installation: AssistantInstallation) -> Any:
+    """The heads an erasure by user asked of the installation reaches, in SQL: what its discussions wrote,
+    and every copy of a work item's output in its organisation (S95-11). A copy was written by no discussion
+    and belongs to no installation; a person with several assistants asks any one of them, and their copies
+    go with the first erasure. Left to "the right one", they would be left by all."""
+    return and_(
+        ArtifactHead.org_id == installation.org_id,
+        or_(ArtifactHead.installation_id == installation.id, ArtifactHead.source_work_item_id.is_not(None)),
+    )
+
+
 async def _hold_for_erasure(
-    session: AsyncSession, installation: AssistantInstallation, principal: Principal
+    session: AsyncSession,
+    installation: AssistantInstallation,
+    principal: Principal,
+    work_items: Collection[str],
 ) -> list[str]:
-    """Holds at once every head the erasure of `principal` changes (`lock_heads`): theirs, and other
+    """Holds everything the erasure of `principal` changes, in the one order: the work items whose artifacts
+    it erases, then, at once (`lock_heads`), every head: theirs, the copies of those work items, and other
     people's that a grant names them on, whose ids it answers. Two people who share with each other and are
     erased at the same moment then go one after the other. At the platform scope, which the caller set."""
+    await work_item_access.hold_for_erasure(session, work_items)
     mine = await session.execute(
         select(ArtifactHead.id).where(
-            _written_by(installation), ArtifactHead.owner_user_id == principal.user_id
+            or_(
+                and_(_reached_by_user(installation), ArtifactHead.owner_user_id == principal.user_id),
+                ArtifactHead.source_work_item_id.in_(sorted(set(work_items))),
+            )
         )
     )
     named = await session.execute(
         select(ArtifactGrant.head_id)
         .join(ArtifactHead, ArtifactHead.id == ArtifactGrant.head_id)
         .where(
-            _written_by(installation),
+            _reached_by_user(installation),
             ArtifactGrant.org_id == installation.org_id,
             ArtifactGrant.subject_type == "user",
             ArtifactGrant.subject == principal.user_id,
@@ -1165,16 +1520,28 @@ async def _hold_for_erasure(
 
 
 async def erase_of_person(
-    session: AsyncSession, store: ObjectStore, installation: AssistantInstallation, principal: Principal
+    session: AsyncSession,
+    store: ObjectStore,
+    installation: AssistantInstallation,
+    principal: Principal,
+    *,
+    work_items: Collection[str] = (),
 ) -> dict[str, int]:
-    """The erasure by user's part (ADR 0133 §6, ADR 0295 §12): everything `principal` holds as artifacts
-    in the installation, and what it removed, in numbers.
+    """The erasure by user's part (ADR 0133 §6, ADR 0295 §12 and §14): everything `principal` holds as
+    artifacts in the installation, every copy of a work item's output they hold in its organisation
+    (`_reached_by_user` says why), and what it removed, in numbers.
 
-    1. Every head they own that the installation's discussions wrote, kept or not, shared or not: the bytes
-       of every revision first, then the grants, the revisions and the heads (their readers' first-read
-       marks go with the head). Their readers are answered 404 at the next request.
-    2. The grants that name them in person on other people's artifacts of the installation, and their own
-       first-read marks: the other person's artifact stays whole.
+    1. Every head they own that the installation's discussions wrote, kept or not, shared or not, and every
+       copy they own: the bytes of every revision first, then the grants, the revisions and the heads (their
+       readers' first-read marks go with the head). Their readers are answered 404 at the next request.
+    2. The grants that name them in person on other people's artifacts of the installation and on other
+       people's copies, and their own first-read marks: the other person's artifact stays whole.
+
+    `artifacts` counts the heads the installation's discussions wrote and `artifact_copies` the copies, which
+    are the organisation's and not this assistant's; the other numbers count both.
+
+    `work_items` are the ones whose artifacts the same erasure deletes next (`task_erasure`): they are held
+    before any head is, as whoever copies from a work item holds it first.
 
     `BytesNotErasedError` (502) when the store refuses one object: no row was deleted, and the caller's
     transaction takes the rest of the erasure back with it; asked again, it finishes (an object already
@@ -1186,16 +1553,17 @@ async def erase_of_person(
     from . import artifact_grants  # which imports this module
 
     async with in_platform_scope(session):
-        shared_with_them = await _hold_for_erasure(session, installation, principal)
+        shared_with_them = await _hold_for_erasure(session, installation, principal, work_items)
     heads = list(
         (
             await session.execute(
                 select(ArtifactHead)
-                .where(_written_by(installation), ArtifactHead.owner_user_id == principal.user_id)
+                .where(_reached_by_user(installation), ArtifactHead.owner_user_id == principal.user_id)
                 .order_by(ArtifactHead.created_at, ArtifactHead.id)
             )
         ).scalars()
     )
+    copies = sum(head.source_work_item_id is not None for head in heads)
     gone = await _erase(session, store, heads, principal, "erasure by user")
     # Other people's rows: the person's own session neither selects nor deletes a grant its owner made.
     async with in_platform_scope(session):
@@ -1206,11 +1574,12 @@ async def erase_of_person(
             delete(ArtifactRead).where(
                 ArtifactRead.org_id == installation.org_id,
                 ArtifactRead.reader_user_id == principal.user_id,
-                ArtifactRead.head_id.in_(select(ArtifactHead.id).where(_written_by(installation))),
+                ArtifactRead.head_id.in_(select(ArtifactHead.id).where(_reached_by_user(installation))),
             )
         )
     return {
-        "artifacts": gone.heads,
+        "artifacts": gone.heads - copies,
+        "artifact_copies": copies,
         "artifact_revisions": gone.revisions,
         "artifact_files": gone.files,
         "artifact_grants": gone.grants,
@@ -1294,12 +1663,22 @@ async def _written_since(
 
 
 async def count_of_subject(
-    session: AsyncSession, installation: AssistantInstallation, since: dict[str, datetime | None]
+    session: AsyncSession,
+    installation: AssistantInstallation,
+    since: dict[str, datetime | None],
+    work_items: Collection[str] = (),
 ) -> int:
-    """How many revisions `erase_of_subject` would erase: what an export by subject says of people's
-    artifacts. A number and nothing else: an artifact is its owner's alone (ADR 0295 §3), and an auditor
-    who erases what was written about a subject does not thereby read it."""
-    return sum(len(doomed) for _, doomed, _ in await _written_since(session, installation, since))
+    """How many revisions `erase_of_subject` would erase, the copies of `work_items` included: what an
+    export by subject says of people's artifacts. A number and nothing else: an artifact is its owner's alone
+    (ADR 0295 §3), and an auditor who erases what was written about a subject does not thereby read it."""
+    written = sum(len(doomed) for _, doomed, _ in await _written_since(session, installation, since))
+    copied = await session.execute(
+        select(func.count())
+        .select_from(ArtifactRecord)
+        .join(ArtifactHead, ArtifactHead.id == ArtifactRecord.head_id)
+        .where(ArtifactHead.source_work_item_id.in_(sorted(set(work_items))))
+    )
+    return written + int(copied.scalar_one())
 
 
 async def erase_of_subject(
@@ -1308,10 +1687,17 @@ async def erase_of_subject(
     installation: AssistantInstallation,
     since: dict[str, datetime | None],
     principal: Principal | None = None,
+    *,
+    work_items: Collection[str] = (),
 ) -> Erased:
-    """The erasure by subject's part (ADR 0133 §6, ADR 0295 §12): erases the revisions of people's
+    """The erasure by subject's part (ADR 0133 §6, ADR 0295 §12 and §14): erases the revisions of people's
     artifacts that the installation's discussions wrote once they had read about a subject, whoever owns
-    them, kept or not; what went, in numbers.
+    them, kept or not, and every copy of the outputs of `work_items`; what went, in numbers.
+
+    `work_items` are the task runs whose reads were about the subject, whose own artifacts the caller
+    deletes next (`task_erasure`): what they wrote holds what they read, and so does a copy of it, whoever
+    shared it. They are held first, then every head this call erases from, at once and by id: an erasure by
+    user, which holds its heads the same way, waits or is waited for.
 
     `since` is the caller's (`assistant_erasure`, which reads the journal): for each discussion that read
     about the subject, the moment of its first such read, or `None` when the discussion resolved the
@@ -1333,9 +1719,20 @@ async def erase_of_subject(
     then no row was deleted. An object a revision that stays still names is kept (the same content under
     two versions). One audit row per head: which head, how many versions, never the subject, never a name,
     never a content. The caller is at the platform scope: these are other people's rows."""
+    await work_item_access.hold_for_erasure(session, work_items)
+    reached = await session.execute(
+        select(ArtifactHead.id).where(
+            or_(
+                and_(_written_by(installation), ArtifactHead.origin.in_(sorted(since))),
+                ArtifactHead.source_work_item_id.in_(sorted(set(work_items))),
+            )
+        )
+    )
+    await lock_heads(session, list(reached.scalars()))
+    copies = await erase_copies(session, store, principal, work_items=work_items, why=BY_SUBJECT)
     found = await _written_since(session, installation, since, lock=True)
     if not found:
-        return Erased()
+        return copies
     keys = {row.storage_key for _, doomed, _ in found for row in doomed if row.storage_key}
     kept = {row.storage_key for _, _, stays in found for row in stays if row.storage_key}
     files = await _delete_bytes(store, keys - kept)
@@ -1370,10 +1767,25 @@ async def erase_of_subject(
         )
         revisions += len(doomed)
     await session.flush()
-    return Erased(heads=gone.heads, revisions=revisions, files=files, grants=gone.grants)
+    return copies + Erased(heads=gone.heads, revisions=revisions, files=files, grants=gone.grants)
 
 
 # -- erased by the retention when it belongs to nothing (S95-08) --------------------------------------------
+
+
+async def _purge(session: AsyncSession, store: ObjectStore, heads: list[ArtifactHead]) -> int:
+    """Erases each head on its own; how many went. One whose bytes the store will not delete stays whole for
+    the next pass, and the others still go."""
+    erased = 0
+    for head in heads:
+        try:
+            async with session.begin_nested():
+                await _erase(session, store, [head], None, "retention")
+        except BytesNotErasedError:
+            log.warning("person_artifacts.orphan_kept", artifact=head.id)
+            continue
+        erased += 1
+    return erased
 
 
 async def purge_orphans(
@@ -1388,7 +1800,10 @@ async def purge_orphans(
     locked between the two, S95-04), or when it was written outside a discussion. Its owner still lists
     and erases it meanwhile. A head whose bytes the store will not delete stays whole for the next pass,
     and the others still go. A head somebody is changing (its owner keeps it, another replica's pass erases
-    it) is left for the next pass, which sees what it became."""
+    it) is left for the next pass, which sees what it became.
+
+    Never a copy of a work item's output (S95-11): no discussion wrote it, so its having none says nothing;
+    it belongs to its work item, and goes with it, with its owner or by their hand."""
     alive = exists().where(
         AgentSessionRecord.id == ArtifactHead.origin,
         AgentSessionRecord.user_id == ArtifactHead.owner_user_id,
@@ -1399,6 +1814,7 @@ async def purge_orphans(
             await session.execute(
                 select(ArtifactHead)
                 .where(
+                    ArtifactHead.source_work_item_id.is_(None),
                     ArtifactHead.kept_at.is_(None),
                     ArtifactHead.updated_at < now - timedelta(days=ORPHAN_AFTER_DAYS),
                     ~alive,
@@ -1409,16 +1825,178 @@ async def purge_orphans(
             )
         ).scalars()
     )
-    if not heads:
-        return 0
-    store = store_of()
-    erased = 0
-    for head in heads:
-        try:
-            async with session.begin_nested():
-                await _erase(session, store, [head], None, "retention")
-        except BytesNotErasedError:
-            log.warning("person_artifacts.orphan_kept", artifact=head.id)
-            continue
-        erased += 1
-    return erased
+    return await _purge(session, store_of(), heads) if heads else 0
+
+
+async def copies_held_for_their_owner(session: AsyncSession, org_id: str, user_id: str) -> list[str]:
+    """The ids of the copies the person holds in the organisation, their work items held first: the end of a
+    membership writes a copy twice (`unpublish`, `owner_left`), and the second write asks for its work item
+    again (`work_item_access.hold_for_a_copy`). At the platform scope, which the caller set."""
+    rows = await session.execute(
+        select(ArtifactHead.id, ArtifactHead.source_work_item_id).where(
+            ArtifactHead.org_id == org_id,
+            ArtifactHead.owner_user_id == user_id,
+            ArtifactHead.source_work_item_id.is_not(None),
+        )
+    )
+    copies = list(rows.tuples())
+    await work_item_access.hold_for_copies(session, [item for _, item in copies if item])
+    return [head_id for head_id, _ in copies]
+
+
+async def owner_left(session: AsyncSession, head_ids: Sequence[str], moment: datetime | None) -> None:
+    """Writes on these copies when their owner lost their role in the organisation: what
+    `purge_left_copies` counts from; `None` once they hold one again. `updated_at`, when the artifact was last
+    WRITTEN, is handed back as it was: it says nothing of the owner, and an old copy would look long left."""
+    if head_ids:
+        await session.execute(
+            update(ArtifactHead)
+            .where(ArtifactHead.id.in_(sorted(set(head_ids))))
+            .values(owner_left_at=moment, updated_at=ArtifactHead.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+
+
+async def purge_left_copies(
+    session: AsyncSession, store_of: Callable[[], ObjectStore], now: datetime, *, batch: int = ORPHAN_BATCH
+) -> int:
+    """Erases the copies of work items' outputs whose owner has held no role in the organisation for
+    `ORPHAN_AFTER_DAYS`; how many went. The retention loop's, at the platform scope (S95-11, ADR 0295 §14).
+
+    Such a copy is already read by nobody: its grants went with the membership
+    (`artifact_grants.forget_member`) and its owner is answered 404 (`owned_head`). Its owner may erase it
+    with everything else of theirs (`erase_of_person`), but only through an assistant, and the organisation
+    may have none: nobody could then ever delete it. Nothing is lost: the work item keeps the original. An
+    artifact a discussion wrote is different, it may be the only one: it waits for its owner's erasure.
+
+    The delay is for a membership that ended by mistake: back within it, the owner finds their copies,
+    published to nobody, and shares again. It runs from `owner_left_at`, which the end of the organisation's
+    role writes each time, and which nothing else moves. Two cases have no such date, or a wrong one, and
+    this pass settles them before it erases: a copy whose owner is gone and that says nothing (a membership
+    that ended on a path of its own, a share that committed at that very moment) is dated now, so it waits its
+    whole delay from here; one whose owner is back forgets the date it had."""
+    still_there = exists().where(
+        Membership.org_id == ArtifactHead.org_id,
+        Membership.user_id == ArtifactHead.owner_user_id,
+        Membership.project_id.is_(None),
+    )
+    copied = ArtifactHead.source_work_item_id.is_not(None)
+
+    async def some(*wanted: Any) -> list[ArtifactHead]:
+        # What somebody is changing is left for the next pass.
+        found = await session.execute(
+            select(ArtifactHead)
+            .where(copied, *wanted)
+            .order_by(ArtifactHead.id)
+            .limit(batch)
+            .with_for_update(skip_locked=True)
+        )
+        return list(found.scalars())
+
+    back = await some(ArtifactHead.owner_left_at.is_not(None), still_there)
+    await owner_left(session, [head.id for head in back], None)
+    undated = await some(ArtifactHead.owner_left_at.is_(None), ~still_there)
+    await owner_left(session, [head.id for head in undated], now)
+    left_for_long = ArtifactHead.owner_left_at < now - timedelta(days=ORPHAN_AFTER_DAYS)
+    heads = await some(left_for_long, ~still_there)
+    return await _purge(session, store_of(), heads) if heads else 0
+
+
+# -- erased with the work item a copy was made from (S95-11, ADR 0295 §14) -----------------------------------
+
+
+async def erase_copies(
+    session: AsyncSession,
+    store: ObjectStore,
+    principal: Principal | None = None,
+    *,
+    work_items: Collection[str] = (),
+    revisions: Collection[tuple[str, str, int]] = (),
+    why: str,
+) -> Erased:
+    """Erases what people copied from these work items (every copy of every output), or from these revisions
+    of one, each named `(work item id, output name, version)`: bytes first and rows after, whoever owns the
+    copies; what went, in numbers. The one function for an erasure that starts from a work
+    item (S95-11): what is erased there must not go on being read from a copy.
+
+    A head left with no revision goes whole, with its grants. One that keeps others loses those named, and
+    publishes nothing when the published one was among them: its readers read nothing until its owner
+    publishes again. At the platform scope: the copies are their owners', and whoever erases reads none of
+    them. `BytesNotErasedError` (502) when the store refuses, before any row goes: call it BEFORE the rows of
+    the work item are deleted, since deleting the work item itself takes the heads with it. The audit rows
+    name the artifact (by its id alone for an erasure by subject) and the work item by its id, never by its
+    key or its title.
+
+    The work items are held before the heads are selected (`work_item_access.hold_for_erasure`): whoever
+    makes, shares or publishes a copy holds its work item too, so what is under way is waited for and seen,
+    and what comes later waits for this transaction and finds what it left. An erasure that also takes heads
+    of another kind holds its work items and all of its heads before it calls this (`erase_of_subject`)."""
+    async with in_platform_scope(session):
+        await work_item_access.hold_for_erasure(session, [*work_items, *(item for item, _, _ in revisions)])
+        whole = await _copies(session, ArtifactHead.source_work_item_id.in_(sorted(set(work_items))))
+        gone = await _erase(session, store, whole, principal, why)
+        wanted = {each for each in revisions if each[0] not in set(work_items)}
+        heads = await _copies(
+            session, ArtifactHead.source_work_item_id.in_(sorted({item for item, _, _ in wanted}))
+        )
+        for head in heads:
+            versions = {
+                v for item, name, v in wanted if (item, name) == (head.source_work_item_id, head.name)
+            }
+            gone = gone + await _erase_versions(session, store, head, versions, principal, why)
+    return gone
+
+
+async def _copies(session: AsyncSession, named: Any) -> list[ArtifactHead]:
+    """Read and held by one statement: a copy its owner is erasing at this moment is waited for, and is then
+    not among them, so that it is counted and audited once."""
+    found = await session.execute(
+        select(ArtifactHead)
+        .where(named)
+        .order_by(ArtifactHead.id)  # the one order of the locks (`lock_heads`)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(found.scalars())
+
+
+async def _erase_versions(
+    session: AsyncSession,
+    store: ObjectStore,
+    head: ArtifactHead,
+    versions: set[int],
+    principal: Principal | None,
+    why: str,
+) -> Erased:
+    """The head's revisions that copy these versions of its work item's output; what went. What is left of
+    the head needs no new label: a copy has no title and no layout of its own, at any version
+    (`copy_output`), and is called by the output's name."""
+    rows = list(
+        (await session.execute(select(ArtifactRecord).where(ArtifactRecord.head_id == head.id))).scalars()
+    )
+    gone = [row for row in rows if row.source_version in versions]
+    if not gone:
+        return Erased()
+    if len(gone) == len(rows):
+        return await _erase(session, store, [head], principal, why)
+    kept = {row.storage_key for row in rows if row not in gone}
+    files = await _delete_bytes(store, {row.storage_key for row in gone if row.storage_key} - kept)
+    if head.published_version in {row.version for row in gone}:
+        await set_published(session, head, None)
+    await audit(
+        session,
+        principal,
+        "artifact.erase",
+        org_id=head.org_id,
+        target_type="artifact",
+        target_id=head.id,
+        origin=head.origin,
+        versions=len(gone),
+        why=why,
+        **({} if why == BY_SUBJECT else {"name": head.name}),
+    )
+    await session.execute(delete(ArtifactRecord).where(ArtifactRecord.id.in_([row.id for row in gone])))
+    for row in gone:
+        session.expunge(row)
+    await session.flush()
+    return Erased(revisions=len(gone), files=files)
