@@ -10,9 +10,9 @@ per distinct content, a row that never changes.
 
 It is its owner's, and once shared (S95-06, §7 to §9) its readers' for the one version that is published.
 A head is only ever handed to a caller by the doors (`readable_head`, `owned_head`, `list_heads`,
-`list_shared`, `search_heads`, `heads_of_conversation`; `reads_now` answers whether one would be), which ask
-`artifact_access.readable`; the other reads take the head they returned. No route and no other service
-selects a head or a head's revisions (`tests/architecture/
+`list_shared`, `search_heads`, `heads_of_conversation`, `read_again`; `reads_now` answers whether one would
+be), which ask `artifact_access.readable`; the other reads take the head they returned. No route and no
+other service selects a head or a head's revisions (`tests/architecture/
 test_person_artifacts_are_read_through_one_function.py`). On PostgreSQL the database says most of it too: a
 head and its revisions are shown to their owner's session and to the platform scope, and to a reader's
 session the head and the ONE revision that is published, once that session has said who it is
@@ -92,6 +92,7 @@ from ..db.models import (
     Membership,
     Organization,
     User,
+    WorkItem,
 )
 from ..db.session import in_platform_scope, name_the_subjects
 from ..errors import ApiError, conflict, not_found, upstream
@@ -117,8 +118,11 @@ log = get_logger("tranibor.person_artifacts")
 #: How many outputs one discussion holds, and the size of one revision in bytes (ADR 0295 §6).
 MAX_HEADS = 50
 MAX_REVISION_BYTES = 10 * 1024 * 1024
-#: How an output is laid out: a fact of display, not a type (ADR 0295 §4).
-LAYOUTS = ("document", "slides", "sheet")
+#: A page is one self-contained document, smaller than another file (ADR 0301 point 1).
+MAX_PAGE_BYTES = 2 * 1024 * 1024
+#: How an output is laid out: a fact of display, not a type (ADR 0295 §4). `page` is an `html` revision and
+#: `diagram` a `mermaid` one (ADR 0301 point 10); the three others are Markdown.
+LAYOUTS = ("document", "slides", "sheet", "page", "diagram")
 TITLE_CHARS = 300
 #: How many of the heads shared with a person that match the words a search reads (`search_heads`).
 SEARCH_SCAN = 200
@@ -313,10 +317,11 @@ def _checked_bytes(name: str, type_: str, layout: str | None, content: Any, data
         raw = bytes(data)
     if not raw:
         raise ArtifactRefusedError("content", "an artifact has a content: this one is empty")
-    if len(raw) > MAX_REVISION_BYTES:
-        limit = MAX_REVISION_BYTES // 1048576
+    most = MAX_PAGE_BYTES if type_ == "html" else MAX_REVISION_BYTES
+    if len(raw) > most:
+        what = "page" if type_ == "html" else "revision"
         raise ArtifactRefusedError(
-            "too_large", f"a revision is at most {limit} MiB: this one is {len(raw)} bytes"
+            "too_large", f"a {what} is at most {most // 1048576} MiB: this one is {len(raw)} bytes"
         )
     return raw
 
@@ -436,8 +441,9 @@ async def write_revision(  # noqa: PLR0913 - what a revision is, keyword-only
     """Writes one revision of the output `name` of the discussion `origin`, for its owner; the head is created
     on the first write. An inline type (`markdown`, `json`) takes `content`, a file type takes `data`.
 
-    The same content as the head's latest revision makes no new version and answers that revision; a
-    different one makes the next. `layout` and `title` are the head's: given, they replace what it had.
+    The same content, of the same type, as the head's latest revision makes no new version and answers that
+    revision; a different one makes the next. `layout` and `title` are the head's: given, they replace what it
+    had.
     `provenance` and `restricted` are what the new revision records of where it comes from (S95-05, ADR 0295
     §10; `artifact_provenance.snapshot` for a discussion's): data the caller gives, none for a write outside
     a discussion. They are kept on a new row only: a content written again answers the revision it already
@@ -464,7 +470,11 @@ async def write_revision(  # noqa: PLR0913 - what a revision is, keyword-only
         )
         previous = await latest_of(session, head)
         copied = source.version if source else None
-        if previous is not None and is_same_revision(previous, digest, copied, restricted):
+        if (
+            previous is not None
+            and previous.type == type_
+            and is_same_revision(previous, digest, copied, restricted)
+        ):
             await session.flush()
             return head, previous
         key = url = None
@@ -936,6 +946,20 @@ async def reads_now(session: AsyncSession, principal: Principal, head_id: str) -
     whatever tells a person about an artifact after the fact (a notice at its delivery, ADR 0246). It hands
     no head over and notes no read."""
     return await _asked(session, principal, head_id) is not None
+
+
+async def read_again(session: AsyncSession, principal: Principal, head_id: str) -> Opened | None:
+    """The head `principal` may read NOW, for an address they were given a moment ago (ADR 0301 point 6);
+    `None` when they may not any more. `readable_head` noted the read when the address was asked for: this
+    notes nothing, and answers without the owner's name."""
+    return await _asked(session, principal, head_id)
+
+
+async def copied_from(session: AsyncSession, opened: Opened) -> WorkItem | None:
+    """The work item whose output the head a door handed over is a copy of (S95-11); `None` for what an
+    assistant wrote. For the rules that ask the work item itself: a reader is never told of it."""
+    held = opened.head.source_work_item_id
+    return await session.get(WorkItem, held) if held else None
 
 
 async def owned_head(session: AsyncSession, principal: Principal, head_id: str) -> ArtifactHead:

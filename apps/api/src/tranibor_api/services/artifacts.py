@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tranibor_adapters.storage import ObjectStore, ObjectStoreError
@@ -170,7 +170,9 @@ async def _record(  # noqa: PLR0913 - one row, field by field, keyword-only
         raise ValueError(f"artifact `{name}`: held by a work item or by a person's head, one of the two")
     for _ in range(_ROUNDS):
         previous = await _latest_held(session, item=item, head_id=head_id, name=name)
-        if previous is not None and is_same_revision(previous, digest, source_version, restricted):
+        # A person's text written as a document, then as a diagram, is two versions (S95-15): one is drawn.
+        typed = item is not None or (previous is not None and previous.type == type_)
+        if previous is not None and typed and is_same_revision(previous, digest, source_version, restricted):
             return previous
         row = ArtifactRecord(
             org_id=org_id,
@@ -693,6 +695,33 @@ async def artifacts_of(session: AsyncSession, work_item_id: str) -> list[Artifac
         .scalars()
         .all()
     )
+
+
+#: How many fan-out parents `holds_handed` follows; past them it answers as if one held a file.
+MAX_PARENTS = 5
+
+
+async def holds_handed(session: AsyncSession, item: WorkItem) -> bool:
+    """Whether a person or an application handed any file, in any version still kept, to the work item or to
+    one it was fanned out from: a child's title and fields come from what its parent's steps wrote, which
+    may be the file (S17, ADR 0199). The parent is the one `initiated_by` names, in the same project."""
+    sent = [ArtifactRecord.run_id.startswith(by, autoescape=True) for by in (SENT_BY_PERSON, SENT_BY_A2A)]
+    held_by, started_by = item.id, item.initiated_by
+    for _ in range(MAX_PARENTS + 1):
+        file = select(ArtifactRecord.id).where(ArtifactRecord.work_item_id == held_by, or_(*sent)).limit(1)
+        if (await session.execute(file)).first() is not None:
+            return True
+        kind, _, key = (started_by or "").partition(":")
+        if kind != "work_item" or not key:
+            return False
+        parent = select(WorkItem.id, WorkItem.initiated_by).where(
+            WorkItem.project_id == item.project_id, WorkItem.tracker_key == key
+        )
+        found = (await session.execute(parent)).one_or_none()
+        if found is None:
+            return False
+        held_by, started_by = found
+    return True
 
 
 async def handed_artifacts(session: AsyncSession, work_item_id: str) -> list[ArtifactRecord]:

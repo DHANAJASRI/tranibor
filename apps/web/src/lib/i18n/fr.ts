@@ -367,6 +367,8 @@ export const fr: Messages = {
   "ask.artifactLayout.slides": "Diapositives", // lang: fr-ok
   "ask.artifactLayout.document": "Document", // lang: fr-ok
   "ask.artifactLayout.sheet": "Feuille de calcul", // lang: fr-ok
+  "ask.artifactLayout.page": "Page", // lang: fr-ok
+  "ask.artifactLayout.diagram": "Diagramme", // lang: fr-ok
   "ask.artifactVersion": "Version", // lang: fr-ok
   "ask.artifactVersionN": "Version {n}", // lang: fr-ok
   "ask.artifactVersionLatest": "Version {n} (la dernière)", // lang: fr-ok
@@ -391,6 +393,37 @@ export const fr: Messages = {
   "ask.artifactSharedThis": "Partagé : ses lecteurs voient cette version.", // lang: fr-ok
   "ask.artifactSharedOther": "Partagé : ses lecteurs voient la version {n}, pas celle-ci.", // lang: fr-ok
   "ask.artifactShareOff": "Votre organisation ne laisse pas ses membres partager des artefacts.", // lang: fr-ok
+  "pages.by.assistant": "Un assistant a écrit cette page.", // lang: fr-ok
+  "pages.by.run": "Une étape du workflow de ce ticket a écrit cette page.", // lang: fr-ok
+  "pages.generated": "Son contenu a été généré : vérifiez ses chiffres avant de vous y fier. Elle s’exécute à part de la console et ne peut pas lire votre session. N’y tapez jamais de mot de passe.", // lang: fr-ok
+  "pages.generatedShort": "Contenu généré, exécuté à part de la console. Cliquez sur la page pour l’utiliser, et n’y tapez jamais de mot de passe.", // lang: fr-ok
+  "pages.run": "Exécuter la page", // lang: fr-ok
+  "pages.draw": "Dessiner le diagramme", // lang: fr-ok
+  "pages.stop": "Arrêter la page", // lang: fr-ok
+  "pages.hide": "Retirer le diagramme", // lang: fr-ok
+  "pages.again": "Réessayer", // lang: fr-ok
+  "pages.opening": "Ouverture…", // lang: fr-ok
+  "pages.skip": "Passer après la page", // lang: fr-ok
+  "pages.use": "Utiliser la page", // lang: fr-ok
+  "pages.setting": "Choisir les pages qui s’exécutent", // lang: fr-ok
+  "pages.settingElsewhere": "Un administrateur de votre organisation peut changer ce réglage.", // lang: fr-ok
+  "pages.height": "Hauteur", // lang: fr-ok
+  "pages.frame": "{name}, contenu généré", // lang: fr-ok
+  "pages.refused.not_a_page": "Seuls une page ou un diagramme s’exécutent ici. Voici sa source.", // lang: fr-ok
+  "pages.refused.no_content_origin": "Ce déploiement n’a pas d’hôte pour exécuter des pages : voici sa source. Un opérateur peut en déclarer un.", // lang: fr-ok
+  "pages.refused.pages_off": "Votre organisation n’exécute pas de pages : voici sa source.", // lang: fr-ok
+  "pages.refused.restricted": "Elle a été écrite après la lecture de contenu restreint et ne s’exécute donc jamais : une page qui s’exécute peut envoyer ce qu’elle montre. Voici sa source.", // lang: fr-ok
+  "pages.refused.tainted": "Elle a été écrite après la lecture d’un fichier et ne s’exécute donc jamais : une page qui s’exécute peut envoyer ce qu’elle montre. Voici sa source.", // lang: fr-ok
+  "pages.refused.provenance_unknown": "Ce dont elle est tirée n’est pas entièrement enregistré : elle ne s’exécute pas. Voici sa source.", // lang: fr-ok
+  "pages.refused.handed_file": "Un fichier a été remis à ce ticket et peut se trouver dans chacune de ses sorties : aucune ne s’exécute, car une page qui s’exécute peut envoyer ce qu’elle montre. Voici sa source.", // lang: fr-ok
+  "pages.refused.sourced": "Elle est tirée de sources extérieures à la discussion (un connecteur, une base de connaissances, le web, un ticket), et votre organisation n’exécute pas ces pages : une page qui s’exécute peut envoyer ce qu’elle montre. Voici sa source.", // lang: fr-ok
+  "pages.refused.too_many": "Vous avez ouvert beaucoup de pages en une minute : réessayez dans un instant. Voici sa source.", // lang: fr-ok
+  "pages.refused.keyboard": "La page prenait sans cesse le clavier à la console : elle a été arrêtée. Voici sa source.", // lang: fr-ok
+  "pages.refused.too_large": "Une page de plus de 2 Mio ne s’exécute pas. Voici sa source.", // lang: fr-ok
+  "pages.refused.no_browser_session": "Votre session ne peut plus ouvrir de pages : reconnectez-vous. Voici sa source.", // lang: fr-ok
+  "pages.refused.altered": "Son contenu stocké n’est pas celui qui a été écrit : elle ne s’exécute pas.", // lang: fr-ok
+  "pages.refused.closed": "La page ne s’est pas ouverte, ou a été fermée : son adresse dure cinq minutes et prend fin avec votre accès. Voici sa source.", // lang: fr-ok
+  "pages.refused.failed": "Elle n’a pas pu être ouverte : {reason}. Voici sa source.", // lang: fr-ok
   "next.dead.title": "Arrêté par une erreur", // lang: fr-ok
   "next.dead.detail": "Il ne bougera plus tant qu'il n'est pas relancé.", // lang: fr-ok
   "next.dead.detailIn":

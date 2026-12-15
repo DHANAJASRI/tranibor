@@ -36,6 +36,7 @@ from ..errors import ApiError
 from ..mcp.caller import Caller
 from ..mcp.tools import TITLES_ARE_DATA, WORK_ITEM_IS_DATA, Context, Tool, ToolRefused, core_tools
 from ..tenant_host import org_base_url
+from .artifacts import SENT_BY_A2A, SENT_BY_PERSON
 from .conversation_launches import person_of
 from .conversation_steps import TurnObserver, current, numbered
 from .human_assignee import assignee_of_the_request
@@ -204,15 +205,20 @@ async def _items_served(session: AsyncSession, structured: Any) -> set[str]:
 
 async def _taint_if_marked(session: AsyncSession, record: AgentSessionRecord, structured: Any) -> None:
     """A read that served a work item marked by a restricted base (ADR 0114, S63-71) taints the discussion:
-    the web is withdrawn from it from now on (ADR 0238, S63-72), and what it proposes takes the same mark."""
+    the web is withdrawn from it from now on (ADR 0238, S63-72), and what it proposes takes the same mark. So
+    does a file a person or an application handed to a work item (`read_artifact`, whose `run` is then who
+    sent it), as one dropped in the discussion does."""
+    from .conversation_web import FILE_REASON, taint
+
+    sent = structured.get("run") if isinstance(structured, dict) else None
+    if isinstance(sent, str) and sent.startswith((SENT_BY_PERSON, SENT_BY_A2A)):
+        taint(record, FILE_REASON)
     served = await _items_served(session, structured)
     if not served:
         return
     rows = await session.execute(select(WorkItem.restricted_knowledge).where(WorkItem.id.in_(served)))
     marks = {slug for found in rows.scalars() for slug in found or []}
     if marks:
-        from .conversation_web import taint
-
         taint(record, "marked_work_item", marks)
 
 

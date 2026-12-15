@@ -96,6 +96,8 @@ DOORS = frozenset(
         "reads_now",
         # S95-11: the caller's own copies of a work item's outputs
         "copies_of",
+        # S95-15: a page's address asks again, for the person it was given to
+        "read_again",
     }
 )
 #: What the owner decides: each asks `artifact_access.owns` of the head a door returned.
@@ -115,6 +117,7 @@ INTERNAL: dict[str, dict[str, str]] = {
         "versions_of": "the revisions of the head a door returned to its owner",
         "revision_for": "the revision the `Opened` of a door lets be read: the published one for a reader",
         "revision_of": "one revision of the head a door returned",
+        "copied_from": "the work item the head a door returned was copied from, for the rules that ask it",
         "lock_head": "holds and reads again the head a door returned",
         "lock_heads": "holds rows by ids for the removals and the erasures; answers nothing",
         "set_published": "writes the head a door returned; `artifact_grants` asked who owns it",
@@ -176,6 +179,8 @@ USES: dict[str, dict[str, frozenset[str]]] = {
                 "LAYOUTS",
                 "Listed",
                 "SharedListed",
+                # S95-15: handed to `artifact_pages`, which asks the work item whether the page runs
+                "copied_from",
                 "erase_head",
                 "keep_head",
                 "list_heads",
@@ -210,6 +215,10 @@ USES: dict[str, dict[str, frozenset[str]]] = {
         ),
         "services/assistant_retention.py": frozenset(
             {"BytesNotErasedError", "purge_left_copies", "purge_orphans"}
+        ),
+        # S95-15: whether a page runs, and the read asked again when its address is opened
+        "services/artifact_pages.py": frozenset(
+            {"MAX_PAGE_BYTES", "copied_from", "read_again", "revision_for"}
         ),
         "services/conversation_documents.py": frozenset(
             {"ArtifactRefusedError", "LAYOUTS", "heads_of_conversation", "latest_of", "write_revision"}
@@ -497,10 +506,10 @@ def _declared(module: str) -> dict[str, frozenset[str]]:
 # -- who uses them ------------------------------------------------------------------------------------------
 
 
-def _names_used(tree: ast.Module, module: str) -> set[str]:
+def _names_used(tree: ast.Module, module: str, *, among_services: bool) -> set[str]:
     """The names of the service `module` (`person_artifacts`, `artifact_grants`) another module uses: what
     it imports from it, and what it reads of it once imported. A router or a schema of the same name is not
-    it."""
+    it: nor is `.person_artifacts` to a module that is not among the services itself."""
     used: set[str] = set()
     aliases: set[str] = set()
     for node in ast.walk(tree):
@@ -511,7 +520,7 @@ def _names_used(tree: ast.Module, module: str) -> set[str]:
             source = node.module or ""
             if source.split(".")[0] in ("routers", "schemas") or ".routers" in source or ".schemas" in source:
                 continue
-            if source == module or source.endswith(f"services.{module}"):
+            if (source == module and among_services) or source.endswith(f"services.{module}"):
                 used |= {alias.name for alias in node.names}
             elif source in ("", "services") or source.endswith(".services"):
                 aliases |= {alias.asname or alias.name for alias in node.names if alias.name == module}
@@ -536,7 +545,7 @@ def undeclared_uses(package: Path) -> list[str]:
         for module, users in USES.items():
             if relative == module:
                 continue
-            used = _names_used(tree, Path(module).stem)
+            used = _names_used(tree, Path(module).stem, among_services=relative.startswith("services/"))
             if surplus := used - users.get(relative, frozenset()):
                 found.append(f"{relative}: uses {sorted(surplus)} of {module}")
     return found
@@ -599,7 +608,8 @@ def test_the_allowlists_name_files_and_functions_that_exist() -> None:
             assert functions <= where, f"{relative}: {sorted(functions - where)} no longer name `{COLUMN}`"
     for module, users in USES.items():
         for relative, names in users.items():
-            used = _names_used(ast.parse((API / relative).read_text(encoding="utf-8")), Path(module).stem)
+            tree = ast.parse((API / relative).read_text(encoding="utf-8"))
+            used = _names_used(tree, Path(module).stem, among_services=relative.startswith("services/"))
             assert names <= used, f"{relative} no longer uses {sorted(names - used)} of {module}"
 
 
@@ -760,6 +770,8 @@ def test_the_detector_sees_a_module_that_uses_a_helper_nobody_declared(tmp_path:
             "services/org_groups.py": "from . import artifact_grants\n\n"
             "async def gone(session):\n    await artifact_grants.forget_group(session, 1, 2)\n"
             "    return await getattr(artifact_grants, 'sh' + 'are')(session)\n",
+            "schemas/search.py": "from .person_artifacts import ArtifactLayout\n",
+            "services/late.py": "from .person_artifacts import latest\n",
             "services/whole.py": "import tranibor_api.services.person_artifacts\n",
         },
     )
@@ -767,6 +779,7 @@ def test_the_detector_sees_a_module_that_uses_a_helper_nobody_declared(tmp_path:
         "routers/conversations.py: uses ['head_by_id'] of services/person_artifacts.py",
         "routers/items.py: uses ['_asked'] of services/person_artifacts.py",
         "routers/person_artifacts.py: uses ['unpublish'] of services/person_artifacts.py",
+        "services/late.py: uses ['latest'] of services/person_artifacts.py",
         "services/org_groups.py: uses ['a name computed at run time'] of services/artifact_grants.py",
         "services/whole.py: uses ['the whole module, by its dotted name'] of services/person_artifacts.py",
     ]

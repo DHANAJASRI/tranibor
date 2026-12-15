@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from .base import Dto
+from .person_artifacts import ArtifactLayout
 
 #: The kinds the search reads, in the order the console shows them.
 SearchKind = Literal[
@@ -40,7 +41,7 @@ class SearchHit(Dto):
     #: The layout of an artifact of the caller's own, for a client to name in the reader's language: `detail`
     #: alone does not tell the layout `document` from a person of that name. None for every other hit, one
     #: shared with the caller included.
-    layout: Literal["document", "slides", "sheet"] | None = None
+    layout: ArtifactLayout | None = None
 
 
 class SearchGroup(Dto):

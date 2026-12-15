@@ -45,11 +45,11 @@ organisations must assume **a member of one will try to read another**.
 | a governed action running without a kept approval, or an approval never run | its workflow starts only after the approval commits, a relay in every API replica starts an action left `approved` (every `TRANIBOR_ACTION_RELAY_INTERVAL_S`, 30 s by default; two API processes relaying it still run it once, S40-23j), and the workflow's first activity runs nothing for an action that is not `approved` (a failed commit, a hand-made start, a finished action); an audit row and an event commit with the change they record, or not at all ([ADR 0085](adr/0085-the-approved-row-is-the-outbox-of-a-governed-action.md)) | `db/session.py`, `services/action_relay.py`, `activities/actions.py` |
 | an imported demonstration action playing its effects | an action a demonstration history import proposed is marked `imported`; approving it records the decision and starts no `ActionWorkflow`, and the relay never starts one, so none of its effects is sent ([ADR 0216](adr/0216-a-demonstration-history-is-taken-in-through-the-api-and-marked-imported.md), point 14) | `services/actions.py` (`decide`), `services/action_relay.py`, `apps/api/tests/test_demo_history_actions.py` |
 | an extension running code in the console | an extension's screens are **data** — forms, tables, actions, secrets shown once — rendered by the console's own blocks; the CSP stays `script-src 'self'`; a section naming a path no route serves stops start-up | `extensions.py`, `routers/ui.py`, `main.py`, ADR 0032 |
-| the script of a page a model wrote reaching the console, its session or the API | such a page is served from a host of its own (`TRANIBOR_CONTENT_ORIGIN`, [ADR 0301](adr/0301-a-page-runs-in-a-frame-that-reaches-nothing-from-an-origin-of-its-own.md)), or not at all: without a declared origin nothing runs. Under that host the API's process answers the shell, the page and a closed list of libraries, before any other middleware, and a 404 to everything else; it reads no cookie, sets none and never redirects. No cookie of the platform has a `Domain`, so a browser does not send the session to it, sibling sub-domain or not. The chart and the API refuse a content host that is the console's, the API's or another name of the platform, whatever the port. The answers carry the policies of ADR 0301 points 4 and 5 (`sandbox`, `default-src 'none'`, `nosniff`, `no-referrer`, `no-store`). **Not delivered yet**: the page itself (S95-15), so no browser test of these walls exists | `content/`, `config.py`, `charts/tranibor/templates/content-origin.yaml`, `tests/architecture/test_no_cookie_has_a_domain.py` |
+| the script of a page a model wrote reaching the console, its session or the API | such a page is served from a host of its own (`TRANIBOR_CONTENT_ORIGIN`, [ADR 0301](adr/0301-a-page-runs-in-a-frame-that-reaches-nothing-from-an-origin-of-its-own.md)), or not at all: without a declared origin nothing runs. Under that host the API's process answers the shell, the page and a closed list of libraries, before any other middleware, and a 404 to everything else; it reads no cookie, sets none and never redirects. No cookie of the platform has a `Domain`, so a browser does not send the session to it, sibling sub-domain or not. The chart and the API refuse a content host that is the console's, the API's or another name of the platform, whatever the port. The answers carry the policies of ADR 0301 points 4 and 5 (`sandbox`, `default-src 'none'`, `nosniff`, `no-referrer`, `no-store`). A page is opened by an address signed for one person, one browser session, one version and its digest, for five minutes, in a frame only, and everything that let it be made is asked again when it is opened ([below](#a-page-a-model-wrote-and-what-it-can-do)). A hostile page is played against these walls in three browsers by the `web-pages` job | `content/`, `services/artifact_pages.py`, `config.py`, `charts/tranibor/templates/content-origin.yaml`, `tests/architecture/test_no_cookie_has_a_domain.py`, `apps/web/e2e-pages/hostile-page.spec.ts` |
 | an organisation left without an administrator | the last `org_admin` of an organisation cannot be removed (409) | `routers/admin.py` |
 | keeping a role the identity provider withdrew | at each IdP sign-in, the organisation roles the IdP granted (`memberships.source = idp`) and no longer maps are removed and audited (`member.revoke`); the last `org_admin` is kept, with a warning. A tenant's sign-in revokes in its own organisation only. Roles granted by people stay, and are never converted. Rows that existed before this release are manual, so roles withdrawn at the IdP before the upgrade are not revoked. Bearer tokens and open sessions keep their roles until that sign-in (finding filed) (ADR 0100) | `routers/auth.py`, `db/models.py`, `apps/api/tests/test_idp_membership_revocation.py` |
 | logging in without an identity | OIDC with mandatory discovery (issuer checked, 503 otherwise, never cached), PKCE, a `nonce` and a signed single-use `state`; the ID token's `iss`, `aud`, `nonce` and `sub` (equal to userinfo's) are checked; the console identity is bound to the provider's `sub`, and an e-mail only links an unbound account the provider does not call unverified (ADR 0100); development login off by default and refused in staging/prod | `routers/auth.py`, `config.py` |
-| a page on another site acting with your console session | Origin guard on cookie-authenticated mutations: the `Origin` must be the console's or a listed CORS origin (compared lower-cased, without `:443`/`:80`), `null` is refused, an empty `Origin` counts as absent, only an `Authorization: Bearer` header exempts the request (any other scheme still falls back to the cookie), a cross-site or same-site fetch without `Origin` is refused; `SameSite=Lax` cookies; explicit CORS methods and headers, never `*` | `origin_guard.py`, `apps/api/tests/test_request_edge.py` |
+| a page on another site acting with your console session | Origin guard on cookie-authenticated mutations: the `Origin` must be the console's or a listed CORS origin (compared lower-cased, without `:443`/`:80`), `null` is refused, an empty `Origin` counts as absent, only an `Authorization: Bearer` header exempts the request (any other scheme still falls back to the cookie), a cross-site or same-site fetch without `Origin` is refused; `SameSite=Lax` cookies; explicit CORS methods and headers, never `*`. A `GET` is guarded when the browser makes it in advance (`Sec-Purpose: prefetch`, what Chromium sends for any page's `<link rel="prerender">`, with the cookie): `Sec-Fetch-Site` must say `same-origin` or `none`, or over plain http the `Referer` must be a console's | `origin_guard.py`, `apps/api/tests/test_request_edge.py`, `apps/web/e2e-pages/hostile-page.spec.ts` |
 | signing in to a personal installation from its relay, or as its owner without the owner key | a personal installation ([ADR 0242](adr/0242-a-personal-installation-is-one-person-s-production.md)) has no identity provider and no password: `/auth/login` and `/auth/callback` answer 404 there, and so do SAML's `/saml/{org}/metadata`, `/saml/{org}/login` and `/saml/{org}/acs`, a provider configured or not. The owner signs in on the computer with a ticket the owner key signs (`tranibor local open`: Ed25519, audience `tranibor-owner`, valid 60 seconds at most, carried in the URL's fragment), which `POST /auth/owner` checks against the public half (`TRANIBOR_OWNER_PUBLIC_KEY_FILE`; set and unreadable, the API does not start) and takes once (its `jti` under a unique constraint in `owner_tickets`, so on every replica); a ticket replayed, expired, too long, for another audience or signed by another key gets one 401 that does not say which. The door is `X-Tranibor-Door`, which the edge writes from the listener a request came through, never the `Host` a relay client chooses: a request without exactly one door is refused 421 (the probes excepted), the owner route answers 404 on the relay door and outside the posture, and the relay door gets 404 on `/outposts` and `/api/v1/internal`. Each door has its own session cookie, `tranibor_session` without `Secure` on loopback and `__Host-tranibor_session` with `Secure` through the relay, whose signed claims name the door: it is read on that door only, and the origin guard watches both (the loopback origin is `TRANIBOR_LOOPBACK_URL`) | `owner_sign_in.py`, `doors.py`, `routers/saml.py`, `packages/core/src/tranibor_core/owner_ticket.py`, `apps/api/tests/test_owner_sign_in.py`, `apps/web/src/lib/owner-sign-in.ts` |
 | a phone signing in to a personal installation without its owner's computer, or with a pairing link someone else saw | a phone is paired from the computer only ([ADR 0242](adr/0242-a-personal-installation-is-one-person-s-production.md) §4): `POST /me/device-pairings` answers 404 on the relay door and outside the posture, 401 to anything but the console's cookie (an API token, a surface's bearer), 401 `step_up_required` to a sign-in older than 10 minutes (answered by a new owner ticket, `tranibor local open`), asked before the installation's state, then 409 while the public URL is no https relay host. A new pairing revokes the person's earlier ones no phone has exchanged yet (status `revoked`, counted in the `device.pairing.create` audit row), so one link at most opens anything at a time. It writes a device authorization of the device flow's table, of its own kind `browser`, already approved, valid 5 minutes, with the creating sign-in's authentication time; its 256-bit code is answered once, in the fragment of `https://<relay host>/pair#<code>` (shown as a QR code, never as text), and only its SHA-256 is kept. `POST /auth/device/session` exchanges it on the relay door only (404 on loopback and outside the posture) by one conditional update (`approved` and unexpired to `consumed`): a second or late exchange, an unknown code and the loser of two at once get one 401 that does not say which. The session it opens is a recorded browser session (channel `pairing`, the phone's `User-Agent` as its name, its address), with the relay door's `__Host-` cookie and the creating sign-in's `auth_time`, never fresher; it is listed and ended under My account and audited `device.paired`. The device flow's poll and approval page never see a pairing, so its code is never a surface's bearer | `routers/device_sign_in.py`, `apps/api/tests/test_device_pairing.py`, `apps/web/src/app/pair/page.tsx`, `apps/web/src/app/account/devices/page.tsx` |
 | a passkey signing in someone else, a cloned or replayed authenticator, a passkey answered for another site, or a stale sign-in approving through the relay | a personal installation's passkeys ([ADR 0242](adr/0242-a-personal-installation-is-one-person-s-production.md) §4) are WebAuthn credentials whose RP ID is the relay's hostname: the host of `TRANIBOR_PUBLIC_URL` when it is https and names a host (an IP address is no RP ID); without one no passkey is offered, every passkey route answers 404 and `/auth/methods` does not name `passkey`. Registration (`POST /me/passkeys/options`, `POST /me/passkeys`) and sign-in (`POST /auth/passkey/options`, `POST /auth/passkey`) answer on the relay door only (404 on loopback, whose origin is not the RP ID's) and every passkey route 404 outside the posture; a passkey is registered from the installation's one person's own console session (401 to an API token, a surface's bearer or anyone else's session), authenticated less than 10 minutes ago, checked at the options and again at the registration: a passkey signs in afresh from anywhere and outlives the session that made it, so a stale session (a phone left unlocked, a cookie taken) gets 401 `step_up_required` and registers none. User verification is required at registration and at each assertion, and a passkey is discoverable, so a sign-in names no account. Each challenge is 256 bits, kept as its SHA-256 in `passkey_challenges` (forced RLS, platform scope only), valid 5 minutes and taken once by one conditional `DELETE`, by a ceremony that then does not verify too; a registration's is issued to one session and taken by that session only. py_webauthn checks the client data's type, challenge and origin (the relay's `https://host[:port]`), the RP ID's hash, the flags, the attestation and the signature; the API also refuses a `crossOrigin` ceremony, a credential id other than the one attested, an assertion without a user handle (a discoverable sign-in names no account otherwise) or with one other than the passkey's person, a passkey registered for another RP ID and a passkey of anyone but the one person, and writes the new signature counter by a conditional `UPDATE` that must go past the stored one (an authenticator without a counter stays at 0), so a cloned authenticator's counter and two assertions racing on one value are refused (the race is staged deterministically on SQLite and PostgreSQL, and run concurrently on PostgreSQL). A refused assertion gets one 401 that does not say why, audited `passkey.refused`; a refused registration one 422, audited `passkey.registration_refused`. A verified assertion opens a recorded session (channel `passkey`, the relay door's `__Host-` cookie, `auth_time` now) that names the passkey, or, with the cookie of a session of the same person that still holds (neither ended nor expired), re-authenticates that session and records the passkey on it (`user_sessions.reauth_passkey_id`): either is fresh for `approval_freshness_s`, a gesture's `step_up_minutes` and the sole member's decisions, and a `step_up_required` asked on the relay door names `POST /api/v1/auth/passkey` (on the loopback door, `tranibor local open`): the console follows the first to the sign-in page's passkey confirmation and shows the second, a command run on the computer, never sending either to the identity provider's route, which a personal installation does not have. Deleting a passkey takes a session authenticated less than 10 minutes ago too, and ends every session it opened or last re-authenticated, the request's own included, audited `passkey.delete`. Only what verifies an assertion is kept: the credential id, the COSE public key, the counter and the RP ID | `passkeys.py`, `routers/passkeys.py`, `freshness.py`, `apps/api/tests/test_passkeys.py`, `apps/api/tests/kits/webauthn_authenticator.py`, `apps/web/src/app/account/passkeys/page.tsx`, `apps/web/src/lib/passkeys.ts`, `apps/web/src/lib/api.ts`, `apps/web/tests/passkeys.test.tsx` |
@@ -141,7 +141,7 @@ or another organisation.
 
 ## What is *not* a wall, and is said so
 
-- **The origin guard is a browser's wall only.** A request without `Origin` and `Sec-Fetch-Site` (a CLI) passes, and bearer tokens are not cookie-bound.
+- **The origin guard is a browser's wall only.** A request without `Origin` and `Sec-Fetch-Site` (a CLI) passes, and bearer tokens are not cookie-bound. A link to a `GET` followed from another site carries the cookie, as links do; so does what Chromium fetches for the speculation rules of a *sibling* site, which it announces as it does the address bar (`Sec-Fetch-Site: none`). No `GET` may change anything.
 - **The guard of the run's API is a wall only once it enforces, and only for the names the deployment
   declared.** The code's and the chart's default is `warn`; the shipped `staging` and `prod` presets
   enforce (S80-03b). Where it warns (`dev`, `local`, `single-node`, or values of one's own),
@@ -154,7 +154,7 @@ or another organisation.
 - **The content host does not keep in what a page shows.** It separates a page written by a model from the
   session, the console and the API; it does not stop a script that runs from sending out what the page itself
   holds: no browser enforces a policy on WebRTC or on DNS hints today (ADR 0301, finding 5). Which pages may
-  run at all is the answer to that, and it comes with the viewer (S95-15). It also relies on the ingress
+  run at all is the answer to that ([below](#a-page-a-model-wrote-and-what-it-can-do)). It also relies on the ingress
   handing over `Host` unchanged, and on the cookies of your **other** applications: one set for all of
   `example.com` reaches a content host under `example.com`, which another registrable domain avoids
   ([deployment](deployment.md#the-content-host-where-a-page-written-by-a-model-runs-adr-0301)).
@@ -423,6 +423,90 @@ The database enforces what it enforces for every artifact a person holds. The ma
 share from it, are **the application's alone**: a session that states a reader's subjects in plain SQL still
 selects the published copy of a ticket marked since. Each share and publication names the ticket in its audit
 row.
+
+## A page a model wrote, and what it can do
+
+Ask and the steps of a workflow write pages (`html`) and diagrams (`mermaid`)
+([ADR 0301](adr/0301-a-page-runs-in-a-frame-that-reaches-nothing-from-an-origin-of-its-own.md)). Their script is
+hostile until proven otherwise: a model that read a hostile document writes what that document asked for.
+
+**What is guaranteed**, and played in Chromium, Firefox and WebKit by `apps/web/e2e-pages/hostile-page.spec.ts`,
+which counts what other servers received and first checks that they hear the same script when nothing holds it:
+
+- it reads no cookie, no storage, no clipboard and nothing of the console's page, and opens no window, dialog,
+  download, camera or notification; once the person pressed in it, still no window, full screen or clipboard;
+- none of the requests its policy governs reaches another server, the console or the API;
+- it navigates nowhere but to the content host, and sends the console to no address of its choice;
+- its address opens nothing in a browser's tab, nor in another site's frame;
+- a diagram is text: its labels hold no HTML and its drawing no link, whatever its own text asks for.
+
+**The keyboard.** A page can ask for the focus in a loop, and the browsers give it: what the person types next, in Ask's
+box beside it, would go to the page. So the console takes the focus back (`apps/web/src/lib/kept-focus.ts`). A page has
+the keyboard after the person pressed **Use the page** or entered it with the Tab key, and no longer once they went back
+to the console; one that takes it three times is stopped, and the console says so. This is a correction after the
+fact, ten times a second at the latest, not a wall: **a letter typed while the page takes the focus may reach it.** The
+suite types 38 characters in Ask's box in four situations and loses none in three. After a press in a page that keeps
+its process busy, some runs lost one letter in Chromium and in WebKit; none did in Firefox. With a screen reader, press
+**Use the page** before reading the page's content.
+
+**What is not guaranteed, and cannot be.** A page that runs can send out what it shows. No
+browser asks a policy before an `RTCPeerConnection`, nor before the hints that open a connection in advance (Chromium,
+WebKit) or resolve a name (the same two; Firefox obeys the content host's `X-DNS-Prefetch-Control: off`), nor, in
+Chromium, before `<link rel="prerender">`: the job records what got out, it does not claim it stopped. Sent to the API, that last hint carries the reader's cookie, and the API refuses it, from a page as from any
+other site (issue #3139). A page also shows what it likes inside its frame, a false
+figure or a false sign-in form included: the console writes the producer, the provenance and a warning around the
+frame, and no form in it can post. And four things a page that runs can do to its reader:
+
+- **send the console back in its history** (Firefox, WebKit): the frame's history is the tab's. Ask's box keeps what was
+  typed and not sent for the tab, and gives it back; another form of the console does not;
+- **write the clipboard once the person pressed in it** (the three engines): no policy covers the old `copy` command.
+  Read what you paste. In Firefox it can also make the browser show its own **Paste** button, which gives the page the
+  clipboard if the person presses it;
+- **freeze the console with an endless loop** (Firefox, WebKit), until the browser offers to stop it or the tab is
+  closed;
+- **be opened again by a client that is not a browser**, for five minutes: a browser writes `Sec-Fetch-Dest` itself, a
+  script forges it. Whoever holds the address can read that one version while the person's session lives and their right
+  holds. The address says nothing by itself: the token is sealed.
+
+**So what decides is which pages run** (`services/artifact_pages.py`), since a page opens a way out that the discussion did
+not have: the web tools read only an address a search returned, and an organisation may have closed them. The
+organisation's setting `artifacts.pages` says how far, and is read again each time an address is opened:
+
+| Value | What runs |
+| :-- | :-- |
+| `off`, or a value that is not understood | nothing: a page is a download, a diagram is text |
+| `not_sourced`, the default | a page whose recorded provenance names no outside source: no connector, knowledge base, web, platform read, ticket, run or file. The person's words and the model only |
+| `all` | pages made from such sources as well, what a workflow's step wrote included. **Such a page can send out what it shows** |
+
+Whatever the value, these never run: a restricted version, or one written from a restricted source; one written in a
+discussion that read a file or something restricted; one whose provenance is missing, cut short or not understood, which
+includes every version written before provenance was recorded; an output of a restricted ticket, or of a ticket that
+holds a file handed to it or was fanned out from one that does, since a step may have written that file back; a page over
+2 MiB. A person's copy of a ticket's output runs only where that output would: the ticket is asked as it is when the page
+is opened. In a person's own space, the retention that erases a handed file leaves nothing that says it was there: a
+page written from it and not yet erased itself may run from then on, under `all`.
+
+The rule reads what was recorded as a source. It does not see the assistant's own instructions, nor what it remembers of
+the person; and what a step wrote, read in a discussion from a ticket that holds a handed file, counts there as a source
+and not as a file: under `all`, a page made from it runs.
+
+| When | What is asked |
+| :-- | :-- |
+| The console asks for an address (`POST /artifacts/{id}/versions/{n}/page`, `POST /work-items/{id}/artifacts/{ref}/page`) | the caller is a person signed in to the console with a browser session (not an API token, an embedded page or a run), reads that version today, and the rule above holds; the stored bytes are those of the recorded digest |
+| The browser opens it (`/s/…`, `/p/…`) | the request is a frame's; the token is the platform's, unexpired and of this purpose; the browser session still lives and the person still reads that version (a grant removed, another version published, a member who left, a role withdrawn); the digest is the one sealed in it; the organisation's setting and the rule above still hold; for `/p/`, the bytes match the digest again |
+
+Each refusal of the first row has a code (`no_content_origin`, `pages_off`, `restricted`, `tainted`,
+`provenance_unknown`, `handed_file`, `sourced`, `too_large`, `too_many`, `no_browser_session`, `altered`, `not_a_page`)
+and the console a sentence for it; for `sourced` and `pages_off` it shows an administrator where the choice is. A
+browser session is issued at most 30 addresses a minute and its addresses are opened at most 120 times a minute, on
+each replica of the API. Every refusal of the second row is the same 404: an address tells nothing about why it is closed.
+
+A page already open keeps running until the person closes it: ending a session, removing a grant or turning the
+setting off closes the address, not the document a browser already holds.
+
+The only scripts a page may load are the two the platform ships (`content/libs/`): Chart.js and Mermaid, in the
+versions of `manifest.json`, whose digests are checked at start-up. An old version stays served after an upgrade,
+since the pages written with it name it.
 
 ## Agents written in code
 

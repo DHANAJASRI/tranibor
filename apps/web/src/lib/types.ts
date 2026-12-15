@@ -434,6 +434,7 @@ export type {
 export type {
   ActionPage,
   ApiTokenPage,
+  ArtifactPageAddress,
   MyArtifactShare,
   WorkItemArtifactPage,
   BrowserSessionPage,

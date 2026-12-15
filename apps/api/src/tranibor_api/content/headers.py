@@ -70,6 +70,8 @@ def _answer(policy: tuple[str, ...], *, frame_only: bool) -> dict[str, str]:
         "Referrer-Policy": "no-referrer",
         "Cache-Control": "no-store",
         "Permissions-Policy": PERMISSIONS_POLICY,
+        # Firefox then resolves no name in advance, whatever the page asks; the two others do not read it.
+        "X-DNS-Prefetch-Control": "off",
     }
     if frame_only:
         headers["Vary"] = "Sec-Fetch-Dest"
@@ -89,8 +91,11 @@ def shell_headers(content_origin: str, console_origin: str) -> dict[str, str]:
     )
 
 
-def page_headers(content_origin: str) -> dict[str, str]:
-    """Point 5: the frame's walls, repeated by the response so that they do not depend on the element."""
+def page_headers(content_origin: str, console_origin: str) -> dict[str, str]:
+    """Point 5: the frame's walls, repeated by the response so that they do not depend on the element.
+
+    `frame-ancestors` names the console beside the shell: a browser checks every ancestor of the frame, not
+    its parent alone, so a page that named the shell only was refused by the three engines (S95-15)."""
     origin = _source(content_origin)
     return _answer(
         (
@@ -108,7 +113,7 @@ def page_headers(content_origin: str) -> dict[str, str]:
             "worker-src 'none'",
             "object-src 'none'",
             "webrtc 'block'",
-            f"frame-ancestors {origin}",
+            f"frame-ancestors {origin} {_source(console_origin)}",
         ),
         frame_only=True,
     )
