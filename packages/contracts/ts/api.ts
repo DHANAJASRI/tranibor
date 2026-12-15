@@ -8938,6 +8938,12 @@ export type ArtifactHead = {
   layout?: "document" | "slides" | "sheet" | null;
   /** The id of the discussion that first wrote it; it may name a discussion that no longer exists. */
   origin: string;
+  /** S95-04: whether the discussion `origin` names still exists; false once it was erased, which only a kept artifact outlives. */
+  origin_exists?: boolean;
+  /** S95-04 (ADR 0295 §6): whether its owner kept it. A kept artifact outlives its discussion; one that is not is erased with it. */
+  kept?: boolean;
+  /** Since when it is kept; null when it is not. */
+  kept_at?: string | null;
   /** The number of its latest revision. */
   version?: number | null;
   /** The type of its latest revision. */
@@ -8980,6 +8986,12 @@ export type ArtifactHeadDetail = {
   title?: string | null;
   layout?: "document" | "slides" | "sheet" | null;
   origin: string;
+  /** S95-04: whether the discussion `origin` names still exists; false once it was erased, which only a kept artifact outlives. */
+  origin_exists?: boolean;
+  /** S95-04 (ADR 0295 §6): whether its owner kept it. A kept artifact outlives its discussion; one that is not is erased with it. */
+  kept?: boolean;
+  /** Since when it is kept; null when it is not. */
+  kept_at?: string | null;
   version?: number | null;
   type?: string | null;
   media_type?: string | null;
@@ -9565,6 +9577,7 @@ export interface Operations {
   jiraWebhook: { method: "POST"; path: "/webhooks/jira"; body: {
   [key: string]: unknown;
 }; response: WebhookAck };
+  keepArtifact: { method: "PUT"; path: "/artifacts/{id}/keep"; body: never; response: ArtifactHead };
   lendMySubscription: { method: "PUT"; path: "/me/lent-subscriptions/{provider}"; body: LentSubscriptionValue; response: MyLentSubscription };
   listActions: { method: "GET"; path: "/projects/{id}/actions"; body: never; response: ActionPage };
   listAdminSections: { method: "GET"; path: "/ui/admin-sections"; body: never; response: Array<S.UiManifest> };
@@ -9891,6 +9904,7 @@ export interface Operations {
   unfreezeTrain: { method: "POST"; path: "/projects/{id}/trains/{env}/unfreeze"; body: never; response: void };
   uninstallAssistant: { method: "DELETE"; path: "/orgs/{org}/assistants/{slug}"; body: never; response: void };
   uninstallPlugin: { method: "DELETE"; path: "/orgs/{org}/plugins/{name}"; body: never; response: PluginUninstallResult };
+  unkeepArtifact: { method: "DELETE"; path: "/artifacts/{id}/keep"; body: never; response: ArtifactHead };
   unpinProjectAgent: { method: "DELETE"; path: "/projects/{id}/agents/{slug}"; body: never; response: void };
   unstarAgent: { method: "DELETE"; path: "/orgs/{org}/agents/{slug}/star"; body: never; response: AgentSocial };
   unwatchAgent: { method: "DELETE"; path: "/orgs/{org}/agents/{slug}/watch"; body: never; response: AgentSocial };
