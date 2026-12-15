@@ -18,13 +18,17 @@ story that changes the rule would not reach it. So:
    parameters: `head_by_id(session, head_id)` has no `principal` to give it away;
 4. every other module says which of these functions it uses (`USES`): a router that calls a helper which
    asks nobody fails, and so does one that reaches for a private function;
-5. sharing (`services/artifact_grants.py`) never looks a head up: its gestures take a head a door returned.
+5. sharing (`services/artifact_grants.py`) never looks a head up: its gestures take a head a door returned;
+6. the MCP door's module for a person's artifacts (S95-09, `mcp/artifact_tools.py`) only reads, and holds no
+   query and no rule of its own: what it uses (`USES`) is no gesture, no write and not `owned_head`, and it
+   imports no model, no SQL and no other service.
 
 What this cannot see: a door that asks, and then does not heed the answer (`answer = readable(...)`, and the
 head handed over all the same). A call whose answer is thrown away on the spot is refused here; the rest is
 held by the matrices of `apps/api/tests/test_person_artifacts_sharing.py`, where every reading route answers
 404 to whoever is not covered, and by `test_person_artifacts.py::test_every_route_asks_the_one_function`:
-with the function answering no, every route that serves a person's artifact answers 404 to the owner.
+with the function answering no, every route that serves a person's artifact answers 404 to the owner; and
+`test_mcp_door_person_artifacts.py::test_both_tools_ask_the_one_function` is the MCP door's.
 """
 
 from __future__ import annotations
@@ -149,6 +153,22 @@ INTERNAL: dict[str, dict[str, str]] = {
 #: asks nobody (`INTERNAL`) is used on a head a door returned.
 USES: dict[str, dict[str, frozenset[str]]] = {
     "services/person_artifacts.py": {
+        # S95-09: what the MCP door reads (see THE_MCP_DOOR_READS)
+        "mcp/artifact_tools.py": frozenset(
+            {
+                "LAYOUTS",
+                "Listed",
+                "Opened",
+                "SharedListed",
+                "list_heads",
+                "list_shared",
+                "published_layout",
+                "published_title",
+                "readable_head",
+                "revision_for",
+                "shown",
+            }
+        ),
         "routers/person_artifacts.py": frozenset(
             {
                 "LAYOUTS",
@@ -238,6 +258,27 @@ USES: dict[str, dict[str, frozenset[str]]] = {
         "services/person_artifacts.py": frozenset({"forget_reader"}),
     },
 }
+
+#: The MCP door's module for a person's artifacts (S95-09).
+MCP_DOOR = "mcp/artifact_tools.py"
+#: The functions it may ever use: the doors that read, the one way to a revision that keeps a reader to the
+#: published version, and the fields of a head a door returned. A gesture or a write added to its `USES` is
+#: refused: nothing is kept, shared, published or erased through MCP (ADR 0295 §8).
+THE_MCP_DOOR_READS = frozenset(
+    {
+        "list_heads",
+        "list_shared",
+        "published_layout",
+        "published_title",
+        "readable_head",
+        "revision_for",
+        "shown",
+    }
+)
+#: What it may import of the API, besides the one service: the page a listing takes, the error a door raises,
+#: and the MCP door's own modules (`fence`: how it marks text as data). No model, no session, no other
+#: service.
+THE_MCP_DOOR_IMPORTS = frozenset({"deps", "errors", "fence", "tools"})
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -497,6 +538,27 @@ def undeclared_uses(package: Path) -> list[str]:
     return found
 
 
+def imports_a_query_or_a_rule(source: str) -> list[str]:
+    """What the MCP door's module imports that could hold a query or a rule of its own."""
+    wrong: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            wrong += [f"imports `{alias.name}` (line {node.lineno})" for alias in node.names]
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = node.module or ""
+        if node.level == 0:
+            allowed = module in {"__future__", "dataclasses", "datetime", "typing"}
+        elif module == "services":
+            allowed = {alias.name for alias in node.names} == {"person_artifacts"}
+        else:
+            allowed = module in THE_MCP_DOOR_IMPORTS
+        if not allowed:
+            names = ", ".join(sorted(alias.name for alias in node.names))
+            wrong.append(f"imports {names} from `{'.' * node.level}{module}` (line {node.lineno})")
+    return wrong
+
+
 # -- the code as it is --------------------------------------------------------------------------------------
 
 
@@ -554,6 +616,14 @@ def test_every_other_module_says_what_it_uses() -> None:
         "a head is got from a door of `services.person_artifacts` (ADR 0295 §8): a module that uses another "
         f"of its functions, or one more, says so in USES: {found}"
     )
+
+
+def test_the_mcp_door_only_reads_and_holds_no_query_of_its_own() -> None:
+    doors = DOORS | frozenset().union(*GESTURES.values(), *INTERNAL.values())
+    declared = USES["services/person_artifacts.py"][MCP_DOOR]
+    assert declared & doors == THE_MCP_DOOR_READS, "the MCP door reads, and decides and writes nothing"
+    assert MCP_DOOR not in USES["services/artifact_grants.py"]
+    assert not imports_a_query_or_a_rule((API / MCP_DOOR).read_text(encoding="utf-8"))
 
 
 # -- what the detectors see ---------------------------------------------------------------------------------
@@ -695,4 +765,25 @@ def test_the_detector_sees_a_module_that_uses_a_helper_nobody_declared(tmp_path:
         "routers/person_artifacts.py: uses ['unpublish'] of services/person_artifacts.py",
         "services/org_groups.py: uses ['a name computed at run time'] of services/artifact_grants.py",
         "services/whole.py: uses ['the whole module, by its dotted name'] of services/person_artifacts.py",
+    ]
+
+
+def test_the_detector_sees_an_mcp_door_that_holds_a_query_or_a_rule() -> None:
+    fine = (
+        "from typing import Any\nfrom ..deps import Page\nfrom ..errors import ApiError\n"
+        "from ..services import person_artifacts\nfrom .tools import Tool\n"
+    )
+    assert imports_a_query_or_a_rule(fine) == []
+    another_way = (
+        "import sqlalchemy\nfrom sqlalchemy import select\n"
+        "from ..db.models import ArtifactRecord\n"
+        "from ..services import artifact_grants, person_artifacts\n"
+        "from ..services.artifact_access import readable\n"
+    )
+    assert imports_a_query_or_a_rule(another_way) == [
+        "imports `sqlalchemy` (line 1)",
+        "imports select from `sqlalchemy` (line 2)",
+        "imports ArtifactRecord from `..db.models` (line 3)",
+        "imports artifact_grants, person_artifacts from `..services` (line 4)",
+        "imports readable from `..services.artifact_access` (line 5)",
     ]
