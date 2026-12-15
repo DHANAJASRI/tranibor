@@ -62,9 +62,9 @@ NAMES_THE_COLUMN: dict[str, frozenset[str] | None] = {
     "services/person_artifacts.py": None,
     # the rule itself: a grant and a published revision count only for the head they belong to
     "services/artifact_access.py": frozenset({"readable"}),
-    # the grants of the head it was handed, read and written by a share; and what a group or a membership
-    # that ends takes with it, found from the grants
-    "services/artifact_grants.py": frozenset({"_grants", "share", "_forget"}),
+    # the grants of the head it was handed, read and written by a share; and what a group, a membership or a
+    # person's data that ends takes with it, found from the grants
+    "services/artifact_grants.py": frozenset({"_grants", "share", "_forget", "forget_reader"}),
     # recording a revision numbers it after the head's latest: a write, called by `person_artifacts` only
     "services/artifacts.py": frozenset({"_latest_held", "_record", "record_for_head"}),
 }
@@ -99,15 +99,22 @@ INTERNAL: dict[str, dict[str, str]] = {
         "revision_for": "the revision the `Opened` of a door lets be read: the published one for a reader",
         "revision_of": "one revision of the head a door returned",
         "lock_head": "holds and reads again the head a door returned",
+        "lock_heads": "holds rows by ids for the removals and the erasures; answers nothing",
         "set_published": "writes the head a door returned; `artifact_grants` asked who owns it",
         "unpublish": "a write by ids at the platform scope, when a membership or a group ends",
         "erase_head": "erases the head a door returned",
         "erase_of_conversation": "erases with the discussion, which its own door returned",
+        # S95-08: what an installation's discussions wrote; each answers numbers, never a head
+        "erase_of_person": "the caller's own heads of an installation, and what names the caller; counts",
+        "erase_of_subject": "by the discussions an auditor's erasure found, at the platform scope; counts",
+        "count_of_subject": "how many revisions that erasure would take: a count",
+        "purge_orphans": "the retention's: heads nobody kept whose discussion is gone; a count",
     },
     "services/artifact_grants.py": {
         "restricted_sources": "labels of the revision it is handed",
         "forget_group": "removes the grants of a group that ends, at the platform scope; answers a count",
         "forget_member": "removes the grants of a membership that ends; answers a count",
+        "forget_reader": "removes the grants that name a person being erased; answers a count",
     },
 }
 #: Which public names of the two modules each other module uses. A new user is a decision written here: what
@@ -134,9 +141,13 @@ USES: dict[str, dict[str, frozenset[str]]] = {
             }
         ),
         "services/artifact_grants.py": frozenset(
-            {"keep_head", "latest_of", "lock_head", "revision_of", "set_published", "unpublish"}
+            {"keep_head", "latest_of", "lock_head", "lock_heads", "revision_of", "set_published", "unpublish"}
         ),
-        "services/assistant_retention.py": frozenset({"BytesNotErasedError"}),
+        # the erasures by user and by subject, once the right to ask is established (S95-08)
+        "services/assistant_erasure.py": frozenset(
+            {"BY_SUBJECT", "count_of_subject", "erase_of_person", "erase_of_subject"}
+        ),
+        "services/assistant_retention.py": frozenset({"BytesNotErasedError", "purge_orphans"}),
         "services/conversation_documents.py": frozenset(
             {"ArtifactRefusedError", "LAYOUTS", "heads_of_conversation", "latest_of", "write_revision"}
         ),
@@ -149,6 +160,7 @@ USES: dict[str, dict[str, frozenset[str]]] = {
         "routers/auth.py": frozenset({"forget_member"}),
         "routers/person_artifacts.py": frozenset({"grants_of", "publish", "share", "unshare"}),
         "services/org_groups.py": frozenset({"forget_group"}),
+        "services/person_artifacts.py": frozenset({"forget_reader"}),
     },
 }
 

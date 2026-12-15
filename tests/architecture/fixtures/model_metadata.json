@@ -2615,6 +2615,13 @@
     "server_default": null
    },
    {
+    "name": "installation_id",
+    "type": "String(length=36)",
+    "nullable": true,
+    "default": null,
+    "server_default": null
+   },
+   {
     "name": "published_version",
     "type": "Integer()",
     "nullable": true,
@@ -2710,6 +2717,13 @@
   ],
   "checks": [],
   "indexes": [
+   [
+    "ix_artifact_heads_installation_id",
+    [
+     "artifact_heads.installation_id"
+    ],
+    false
+   ],
    [
     "ix_artifact_heads_org_id",
     [
