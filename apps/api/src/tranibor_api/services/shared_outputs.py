@@ -35,6 +35,7 @@ from ..errors import ApiError, conflict, forbidden, not_found, unprocessable, up
 from ..rbac import Principal
 from . import artifact_grants, person_artifacts, work_item_access
 from .artifacts import content_or_conflict, revision
+from .output_publications import ByWorkflow
 from .person_artifacts import ArtifactRefusedError, Listed
 
 #: The codes of the refusals that are this module's, for a dialog that names the reason.
@@ -154,14 +155,21 @@ async def shares_of(session: AsyncSession, principal: Principal, item_id: str) -
 
 
 async def share_output(
-    session: AsyncSession, store: ObjectStore, principal: Principal, item_id: str, ref: str, share: Share
+    session: AsyncSession,
+    store: ObjectStore,
+    principal: Principal,
+    item_id: str,
+    ref: str,
+    share: Share,
+    *,
+    by: ByWorkflow | None = None,
 ) -> tuple[str, bool]:
     """Shares one output of a work item with one subject; the id of the caller's artifact, and whether this
     call made the grant.
 
     The first share copies the version asked for (the latest without one) and publishes it. While it is
     shared, another share adds a reader of the version already published: 409 `already_published` for
-    another one, which `publish_version` publishes."""
+    another one, which `publish_version` publishes. `by`: a workflow shares, for `principal` (S95-12)."""
     item = await work_item_access.readable_item(session, principal, item_id)
     organisation = await _organisation_of(session, principal, item)
     await work_item_access.hold_for_a_copy(session, item.id)
@@ -219,6 +227,7 @@ async def share_output(
                 subject=share.subject,
                 version=version,
                 confirm_restricted=share.confirm_restricted,
+                by=by,
             )
     except Exception:
         if fresh is not None:
@@ -290,6 +299,7 @@ async def publish_version(
     version: int,
     *,
     confirm_restricted: bool = False,
+    by: ByWorkflow | None = None,
 ) -> str:
     """The owner of a copy publishes `version` of the WORK ITEM's output: it is copied as the artifact's next
     revision, and its readers read it from the next request. Their artifact's id, which a door checked.
@@ -330,6 +340,7 @@ async def publish_version(
                 principal,
                 version=copied.revision.version,
                 confirm_restricted=confirm_restricted,
+                by=by,
             )
     except Exception:
         if copied is not None:

@@ -100,7 +100,7 @@ from ..keyset import keyset_page
 from ..logging import get_logger
 from ..rbac import Principal
 from ..schemas import PageMeta
-from . import artifact_access, work_item_access
+from . import artifact_access, output_publications, work_item_access
 from .artifact_access import Access, Shared
 from .artifacts import (
     SAVED_BY_ASSISTANT,
@@ -109,6 +109,7 @@ from .artifacts import (
     record_for_head,
     sent_by_caller,
 )
+from .output_publications import ByWorkflow
 
 if TYPE_CHECKING:  # `deps` imports the services
     from ..deps import Page
@@ -1299,19 +1300,26 @@ def _the_owners(principal: Principal, head: ArtifactHead) -> None:
 
 
 async def keep_head(
-    session: AsyncSession, head: ArtifactHead, principal: Principal, *, why: str | None = None
+    session: AsyncSession,
+    head: ArtifactHead,
+    principal: Principal,
+    *,
+    why: str | None = None,
+    by: ByWorkflow | None = None,
 ) -> bool:
     """The owner keeps the artifact (ADR 0295 §6): it then outlives its discussion, until its owner erases
     it. Whether this call kept it: a second call changes nothing, keeps the first date and leaves no audit
     row. One audit row for a real change: who, which head and name, never the content; `why` says when the
-    keeping was not the person's own gesture (`shared`: sharing keeps)."""
+    keeping was not the person's own gesture (`shared`: sharing keeps), `by` that a workflow shared it."""
     _the_owners(principal, head)
     if not await _set_kept(session, head, kept=True):
         return False
-    more = {"why": why} if why else {}
+    more: dict[str, Any] = {"why": why} if why else {}
+    if by is not None:
+        more |= by.said(head.owner_user_id)
     await audit(
         session,
-        principal,
+        None if by is not None else principal,
         "artifact.keep",
         org_id=head.org_id,
         target_type="artifact",
@@ -1527,6 +1535,18 @@ async def _erase(
     )
 
 
+async def _withdraw(session: AsyncSession, head: ArtifactHead) -> None:
+    """Remembers that its owner takes a copy of a work item's output back from everybody, and from each of
+    those who read it: no workflow makes it again. Nothing for what an assistant wrote."""
+    if head.source_work_item_id is None:
+        return
+    grants = await session.execute(
+        select(ArtifactGrant.subject_type, ArtifactGrant.subject).where(ArtifactGrant.head_id == head.id)
+    )
+    subjects = [(kind, subject) for kind, subject in grants.tuples()]
+    await output_publications.withdrew(session, head, subjects, altogether=True)
+
+
 async def erase_head(
     session: AsyncSession,
     store: ObjectStore,
@@ -1536,7 +1556,10 @@ async def erase_head(
     why: str = "deleted",
 ) -> None:
     """Erases one head with its revisions and their bytes; `BytesNotErasedError` (502) when the store
-    refuses, and then nothing was erased."""
+    refuses, and then nothing was erased. A copy of a work item's output that its owner erases is withdrawn:
+    no workflow makes it again (`output_publications`)."""
+    if principal is not None:
+        await _withdraw(session, head)
     await _erase(session, store, [head], principal, why)
 
 
@@ -1657,6 +1680,10 @@ async def erase_of_person(
     transaction takes the rest of the erasure back with it; asked again, it finishes (an object already
     gone is not an error). An export is never stored (ADR 0295 §4): there is none to erase.
 
+    A copy it erases is withdrawn, as one its owner erases by hand (`_withdraw`): the workflow that published
+    it would otherwise make it again at its next step. So what stays of them here is which output of which
+    work item they no longer publish (`output_publications`), and no content.
+
     What it does not reach: a head no discussion of this installation wrote (another installation's, which
     has its own erasure, or one written outside a discussion), and a grant that names a group, a project
     or the organisation, which names no person."""
@@ -1674,6 +1701,8 @@ async def erase_of_person(
         ).scalars()
     )
     copies = sum(head.source_work_item_id is not None for head in heads)
+    for head in heads:
+        await _withdraw(session, head)
     gone = await _erase(session, store, heads, principal, "erasure by user")
     # Other people's rows: the person's own session neither selects nor deletes a grant its owner made.
     async with in_platform_scope(session):

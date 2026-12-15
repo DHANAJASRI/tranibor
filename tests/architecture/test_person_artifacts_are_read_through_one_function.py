@@ -149,6 +149,8 @@ INTERNAL: dict[str, dict[str, str]] = {
         "candidate_of": "a number and the restricted bases of the revision and the work item it is handed",
         "shared_with_nobody": "a refusal; it reads nothing",
         "refuse_before_copying": "the refusals of a share, before there is a head to own",
+        "group_named": "the one spelling of a group's name; it reads nothing",
+        "refuse_subject": "whether a subject exists and the caller may name it; it reads no artifact",
         "forget_group": "removes the grants of a group that ends, at the platform scope; answers a count",
         "forget_member": "removes the grants of a membership that ends; answers a count",
         "forget_reader": "removes the grants that name a person being erased; answers a count",
@@ -251,6 +253,10 @@ USES: dict[str, dict[str, frozenset[str]]] = {
                 "shown_all",
             }
         ),
+        # S95-12: the copies of the person the workflow acts for, held before their withdrawal is read
+        "services/workflow_publications.py": frozenset(
+            {"ArtifactRefusedError", "copies_of", "lock_head", "refuse_what_is_not_shared"}
+        ),
     },
     "services/artifact_grants.py": {
         "routers/admin.py": frozenset({"forget_member"}),
@@ -269,6 +275,10 @@ USES: dict[str, dict[str, frozenset[str]]] = {
             }
         ),
         "services/person_artifacts.py": frozenset({"forget_reader"}),
+        # S95-12: what a by-hand share refuses, asked for the person it acts for, and for a workflow's author
+        "services/workflow_publications.py": frozenset(
+            {"candidate_of", "group_named", "refuse_before_copying", "refuse_subject"}
+        ),
     },
 }
 
