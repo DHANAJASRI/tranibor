@@ -5985,7 +5985,7 @@ export type Org = {
   complete_agents?: "required" | null;
   /** who a discussion may propose to start a workflow for (S63-60, ADR 0158 amended): `person` (the default) lets it propose any workflow its person may start (`item:control`) that is not `metadata.requestable: false`; `bound` only through a need bound to a workflow. */
   start_workflows?: "person" | "bound";
-  /** which revisions of an artifact a person holds may be shared (S95-05, ADR 0295 §10), the organisation setting `artifacts.sharing`: `all` (the default), `not_restricted` (only a revision that is not restricted) or `off` (none). Stored and read; no route enforces it yet. */
+  /** which revisions of an artifact a person holds may be shared (S95-05, ADR 0295 §10), the organisation setting `artifacts.sharing`: `all` (the default), `not_restricted` (only a revision that is not restricted) or `off` (none). Read on every share, every publish and every read of a shared artifact (S95-06): turning it down stops what was shared before, and the grants stay. */
   artifacts_sharing?: "all" | "not_restricted" | "off";
   /** the language the console speaks to a person of the organisation who chose none (ADR 0241); null follows each person's browser. A person's own choice always wins. */
   language?: "en" | "fr" | null;
@@ -8931,6 +8931,10 @@ export type ArtifactPage = {
 /** A named output a person holds (S95-02, ADR 0295), with what its latest revision is; never a content. */
 export type ArtifactHead = {
   id: string;
+  /** S95-06: the slug of the organisation it belongs to, whose `artifacts.sharing` decides what is shared. A reader is not told it. */
+  org: string;
+  /** S95-06: what the caller is to the artifact. These are its owner's fields; a reader is answered a `SharedArtifact`. */
+  access?: "owner";
   /** The output's name, unique in the discussion that wrote it. */
   name: string;
   title?: string | null;
@@ -8953,6 +8957,12 @@ export type ArtifactHead = {
   size?: number | null;
   /** Whether its latest revision was written in a discussion that had read a restricted source (S95-05, ADR 0295 §10); an earlier revision may not be. */
   restricted?: boolean;
+  /** S95-06 (ADR 0295 §7): whether a grant names anyone. Its published version is then read by others. */
+  shared?: boolean;
+  /** S95-06 (ADR 0295 §9): the one version its readers read; null while it is shared with nobody. `version` may be later: it is its owner's alone until it is published. */
+  published_version?: number | null;
+  /** When `published_version` last moved. */
+  published_at?: string | null;
   created_at: string;
   /** When it was last written. */
   updated_at: string;
@@ -8982,6 +8992,10 @@ export type ArtifactHeadPage = {
 /** An artifact a person holds and one page of its revisions, the newest first (S95-02, ADR 0295). */
 export type ArtifactHeadDetail = {
   id: string;
+  /** S95-06: the slug of the organisation it belongs to. */
+  org: string;
+  /** S95-06: what the caller is to the artifact. These are its owner's fields; a reader is answered a `SharedArtifact`. */
+  access?: "owner";
   name: string;
   title?: string | null;
   layout?: "document" | "slides" | "sheet" | null;
@@ -8998,9 +9012,134 @@ export type ArtifactHeadDetail = {
   size?: number | null;
   /** Whether its latest revision is restricted (S95-05); each revision in `versions` says it for itself. */
   restricted?: boolean;
+  /** S95-06 (ADR 0295 §7): whether a grant names anyone. Its published version is then read by others. */
+  shared?: boolean;
+  /** S95-06 (ADR 0295 §9): the one version its readers read; null while it is shared with nobody. `version` may be later: it is its owner's alone until it is published. */
+  published_version?: number | null;
+  /** When `published_version` last moved. */
+  published_at?: string | null;
   created_at: string;
   updated_at: string;
   versions: ArtifactPage;
+};
+
+/** Who holds a shared artifact, as its reader is told (S95-06): a name, never an address. */
+export type ArtifactOwner = {
+  id: string;
+  /** Null for an owner who has no name: their address is never shown instead. */
+  display_name: string | null;
+};
+
+/** An artifact shared with the caller (S95-06, ADR 0295 §9): its published version and who holds it. Nothing else of the artifact: not the discussion that wrote it, not its other versions nor whether it has any, not who else reads it, not whether it is kept. */
+export type SharedArtifact = {
+  id: string;
+  /** What the caller is to the artifact: a reader. */
+  access: "reader";
+  /** The title it had when the version was published, or its name: a version the owner wrote since and has not published does not change it. */
+  title: string;
+  /** The layout it had when the version was published. */
+  layout?: "document" | "slides" | "sheet" | null;
+  owner: ArtifactOwner;
+  /** The one version the caller reads. */
+  published_version: number;
+  published_at?: string | null;
+  /** The type of the published revision. */
+  type: string;
+  media_type: string;
+  /** The size of the published revision, in bytes. */
+  size: number;
+  /** Whether the published revision was written after a restricted read (ADR 0295 §10). */
+  restricted?: boolean;
+};
+
+/** One page of the artifacts shared with the caller, the last published first (ADR 0206). */
+export type SharedArtifactPage = {
+  items: Array<SharedArtifact>;
+  meta: PageMeta;
+};
+
+/** A shared artifact and its published revision, as a reader reads it (S95-06, ADR 0295 §9): what the revision is, its digest, what it was made from (`provenance`: labels and references, never anything read from a source) and whether it is restricted. Its producer is `assistant`, without the discussion, and `storage_url` is null. */
+export type SharedArtifactDetail = {
+  id: string;
+  access: "reader";
+  title: string;
+  layout?: "document" | "slides" | "sheet" | null;
+  owner: ArtifactOwner;
+  published_version: number;
+  published_at?: string | null;
+  type: string;
+  media_type: string;
+  size: number;
+  restricted?: boolean;
+  revision: Artifact;
+};
+
+/** One subject an artifact is shared with (S95-06, ADR 0295 §7), as its owner reads it. The shape of a knowledge base's grant (ADR 0081), with the organisation as one more subject. */
+export type ArtifactGrant = {
+  id: string;
+  subject_type: "user" | "group" | "project" | "org";
+  /** A member's id, a group's bare name, a project's slug, or the organisation's id. */
+  subject: string;
+  /** The name a person reads for the subject. */
+  display: string;
+  /** The only role: a reader reads the published version, and decides nothing. */
+  role: "viewer";
+  created_by?: string | null;
+  created_at: string;
+};
+
+/** Who an artifact is shared with, the version they read, and what the organisation lets be shared now (S95-06). */
+export type ArtifactGrants = {
+  /** The organisation's setting `artifacts.sharing` (ADR 0295 §10). It is read at every request: under `off` nothing is read by a reader, whatever the grants; under `not_restricted` a restricted published version is not. */
+  sharing: "all" | "not_restricted" | "off";
+  /** The version the readers read; null while there is no grant. */
+  published_version?: number | null;
+  published_at?: string | null;
+  grants: Array<ArtifactGrant>;
+};
+
+/** One share (S95-06): a subject, and for a restricted version the second confirmation. */
+export type ArtifactGrantCreate = {
+  subject_type: "user" | "group" | "project" | "org";
+  /** A member's id or address, a group's name, a project's slug. Not needed for `org`. No control character. A group is stored under its bare name, however it was spelled. */
+  subject?: string | null;
+  /** The version a first share publishes; the latest when absent. Required with `confirm_restricted: true`. */
+  version?: number | null;
+  /** The second confirmation a restricted version takes (ADR 0295 §10), given for the `version` named: 422 without one. */
+  confirm_restricted?: boolean;
+};
+
+/** The version the readers read from now on (S95-06, ADR 0295 §9). */
+export type ArtifactPublish = {
+  version: number;
+  /** The second confirmation a restricted version takes (ADR 0295 §10). */
+  confirm_restricted?: boolean;
+};
+
+/** The body of a refused share or publish (S95-06, ADR 0295 §10): `code` says why, for a dialog that names the reason. */
+export type ArtifactSharingRefused = {
+  type: string;
+  title: string;
+  status: number;
+  detail?: string;
+  instance?: string;
+  code: "sharing_off" | "restricted_not_shared" | "restricted_confirmation_required" | "already_published" | "too_many_grants" | "nothing_to_share" | "not_shared";
+  /** The version the refusal is about, when it is about one. */
+  version?: number;
+  /** With `already_published`: the version that is published. */
+  published_version?: number;
+  /** With `restricted_confirmation_required`: the labels of the restricted sources the version's provenance names; empty when the restricted read names no source. */
+  restricted_sources?: Array<string>;
+};
+
+/** The body of a refused `unkeepArtifact` (S95-04, S95-06): `code` says which of the two reasons it is. */
+export type ArtifactKeepRefused = {
+  type: string;
+  title: string;
+  status: number;
+  detail?: string;
+  instance?: string;
+  code: "shared" | "discussion_gone";
 };
 
 /** One page of a work item's timeline, oldest first (ADR 0206). */
@@ -9391,7 +9530,7 @@ export interface Operations {
   getAgentSessionInput: { method: "GET"; path: "/internal/agent-sessions/{id}/input"; body: never; response: StageInput };
   getAgentTrialConversation: { method: "GET"; path: "/orgs/{org}/agent-trials/{conversation}"; body: never; response: AgentTrialConversation };
   getAgentVersion: { method: "GET"; path: "/orgs/{org}/agents/{slug}/versions/{version}"; body: never; response: AgentVersion };
-  getArtifact: { method: "GET"; path: "/artifacts/{id}"; body: never; response: ArtifactHeadDetail };
+  getArtifact: { method: "GET"; path: "/artifacts/{id}"; body: never; response: ArtifactHeadDetail | SharedArtifactDetail };
   getArtifactVersion: { method: "GET"; path: "/artifacts/{id}/versions/{version}"; body: never; response: Artifact };
   getArtifactVersionContent: { method: "GET"; path: "/artifacts/{id}/versions/{version}/content"; body: never; response: void };
   getAskKnowledge: { method: "GET"; path: "/orgs/{org}/ask/knowledge"; body: never; response: AskKnowledge };
@@ -9594,6 +9733,8 @@ export interface Operations {
   listAgentRuns: { method: "GET"; path: "/orgs/{org}/agents/{slug}/runs"; body: never; response: AgentRunPage };
   listAgentSessionTools: { method: "GET"; path: "/internal/agent-sessions/{id}/tools"; body: never; response: AgentSessionTools };
   listAgents: { method: "GET"; path: "/orgs/{org}/agents"; body: never; response: AgentPage };
+  listArtifactGrants: { method: "GET"; path: "/artifacts/{id}/grants"; body: never; response: ArtifactGrants };
+  listArtifactsSharedWithMe: { method: "GET"; path: "/me/artifacts/shared"; body: never; response: SharedArtifactPage };
   listAskConnectors: { method: "GET"; path: "/orgs/{org}/ask/connectors"; body: never; response: AskConnectorList };
   listAssistantKnowledgeUpdates: { method: "GET"; path: "/orgs/{org}/assistants/{slug}/knowledge/updates"; body: never; response: KnowledgeUpdateList };
   listAssistantReads: { method: "GET"; path: "/orgs/{org}/assistants/{slug}/reads"; body: never; response: AssistantReadPage };
@@ -9751,6 +9892,7 @@ export interface Operations {
   provisionProject: { method: "POST"; path: "/projects/{id}/provision"; body: ProvisionRequest; response: ProvisionStatus };
   publishAgentVersion: { method: "POST"; path: "/orgs/{org}/agents/{slug}/versions"; body: AgentSpec; response: AgentVersion };
   publishAgentVersionWithMessage: { method: "POST"; path: "/orgs/{org}/agents/{slug}/versions/publish"; body: AgentVersionPublish; response: AgentVersion };
+  publishArtifact: { method: "POST"; path: "/artifacts/{id}/publish"; body: ArtifactPublish; response: ArtifactHead };
   publishSkillVersion: { method: "POST"; path: "/orgs/{org}/skills/{slug}/versions"; body: SkillFiles; response: SkillVersion };
   putBackend: { method: "PUT"; path: "/platform/backends"; body: AgentBackendUpdate; response: AgentBackendInfo };
   putConnector: { method: "PUT"; path: "/projects/{id}/connectors/{kind}"; body: ConnectorUpsert; response: Connector };
@@ -9856,6 +9998,7 @@ export interface Operations {
   setProjectAgentChannel: { method: "PUT"; path: "/projects/{id}/agent-channel"; body: ProjectAgentChannel; response: ProjectAgentChannel };
   setTrackerIdentity: { method: "PUT"; path: "/orgs/{org}/members/{user_id}/tracker-identities/{tracker}"; body: TrackerIdentityPut; response: TrackerIdentity };
   settleAction: { method: "POST"; path: "/projects/{id}/actions/{action_id}/settlement"; body: ActionSettlementRequest; response: Action };
+  shareArtifact: { method: "POST"; path: "/artifacts/{id}/grants"; body: ArtifactGrantCreate; response: ArtifactGrants };
   shareWorkflow: { method: "POST"; path: "/orgs/{org}/workflow-catalogue"; body: WorkflowShare; response: WorkflowCatalogueEntry };
   shredTemporalKeys: { method: "POST"; path: "/orgs/{org}/temporal-keys/shredding"; body: TemporalKeyShredding; response: TemporalKeysShredded };
   signInAsOwner: { method: "POST"; path: "/auth/owner"; body: OwnerTicketExchange; response: void };
@@ -9906,6 +10049,7 @@ export interface Operations {
   uninstallPlugin: { method: "DELETE"; path: "/orgs/{org}/plugins/{name}"; body: never; response: PluginUninstallResult };
   unkeepArtifact: { method: "DELETE"; path: "/artifacts/{id}/keep"; body: never; response: ArtifactHead };
   unpinProjectAgent: { method: "DELETE"; path: "/projects/{id}/agents/{slug}"; body: never; response: void };
+  unshareArtifact: { method: "DELETE"; path: "/artifacts/{id}/grants/{grant_id}"; body: never; response: void };
   unstarAgent: { method: "DELETE"; path: "/orgs/{org}/agents/{slug}/star"; body: never; response: AgentSocial };
   unwatchAgent: { method: "DELETE"; path: "/orgs/{org}/agents/{slug}/watch"; body: never; response: AgentSocial };
   updateAgent: { method: "PATCH"; path: "/orgs/{org}/agents/{slug}"; body: AgentPatch; response: Agent };
