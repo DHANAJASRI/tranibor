@@ -157,7 +157,10 @@ const CHUNKS = join(process.cwd(), ".next", "static", "chunks");
 // dependency in this merge.
 // 2026-12-14 (S95-03, ADR 0293 and 0295): 4130 -> 4150 kB. 4129 measured on the merge with main: the artifact cards
 // and the preview panel of Ask, on the viewers already shipped, with their messages. No new dependency.
-const TOTAL_MAX_KB = Number(process.env.BUNDLE_TOTAL_MAX_KB ?? 4150);
+// 2026-12-14 (S95-07, ADR 0295 §7 to §11): 4150 -> 4195 kB. 4173 measured on the merge with main: the share dialog (on
+// the pickers every form uses), the artifact's own page, what is shared with the person, the organisation's sharing
+// card and their English and French messages, 32 kB when they were written. No new dependency.
+const TOTAL_MAX_KB = Number(process.env.BUNDLE_TOTAL_MAX_KB ?? 4195);
 const CHUNK_MAX_KB = Number(process.env.BUNDLE_CHUNK_MAX_KB ?? 600);
 
 function* files(dir) {
