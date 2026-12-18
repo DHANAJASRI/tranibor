@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { kindOfOutcome } from "@/components/ui";
-import type { WorkflowGraph, WorkItemDto } from "@/lib/types";
+import type { PendingItem, WorkflowGraph, WorkItemDto } from "@/lib/types";
 
 export interface Column {
   state: string;
@@ -155,4 +155,74 @@ export function boardWorkflows<T extends { name: string; is_default: boolean }>(
 /** A workflow's work items: those pinned to it; a work item from before pinning goes to the default. */
 export function itemsOf(items: WorkItemDto[], workflow: string, isDefault: boolean): WorkItemDto[] {
   return items.filter((item) => (item.workflow_name ? item.workflow_name === workflow : isDefault));
+}
+
+/** A request that waits for the reader (`GET /me/pending`'s `human_step`), on one of the project's work items. */
+export interface NextRequest {
+  id: string;
+  workItemId: string;
+  key: string | null;
+  what: string;
+  since: string;
+  /** The workflow its work item is in, when the board read that work item. */
+  workflow: string | null;
+}
+
+/** What the board's band lists (ADR 0308 §5). */
+export interface NextToDo {
+  requests: NextRequest[];
+  ready: WorkItemDto[];
+  failed: WorkItemDto[];
+}
+
+/** Its interpreter died and it is not closed: a person has to look at it. */
+export function hasFailed(item: WorkItemDto): boolean {
+  return Boolean(item.failure) && !item.closed_at && !item.redacted;
+}
+
+/**
+ * What to do next on a project's board, for the person reading it (ADR 0308 §5): the human steps that wait for
+ * them in every workflow of the project (the decision route's own rule, read from `GET /me/pending`), the
+ * oldest first; the tickets ready to start, in the project's order (the first is where to start); and the failed
+ * ones. `slug` may be qualified (`org:project`); an unqualified one is the session's organisation's.
+ */
+export function nextToDo(
+  items: readonly WorkItemDto[],
+  pending: readonly PendingItem[],
+  slug: string,
+  org: string | null,
+): NextToDo {
+  const workflowOf = new Map(items.map((item) => [item.id, item.workflow_name ?? null]));
+  const [owner, project] = slug.includes(":") ? (slug.split(":", 2) as [string, string]) : [org, slug];
+  const requests = pending
+    .filter(
+      (entry) =>
+        entry.kind === "human_step" &&
+        Boolean(entry.where.work_item_id) &&
+        entry.where.project_slug === project &&
+        (!owner || !entry.where.org || entry.where.org === owner),
+    )
+    .map((entry) => ({
+      id: entry.id,
+      workItemId: entry.where.work_item_id as string,
+      key: entry.where.work_item_key ?? null,
+      what: entry.what,
+      since: entry.since,
+      workflow: workflowOf.get(entry.where.work_item_id as string) ?? null,
+    }))
+    .sort((a, b) => (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0));
+  return {
+    requests,
+    ready: inProjectOrder(items.filter(isReadyToStart)),
+    failed: inProjectOrder(items.filter(hasFailed)),
+  };
+}
+
+/**
+ * The workflows the reader's requests sit in, in the order they first appear, for the band's count line
+ * ("1 request waits for you (review)"): a workflow's own counter counts that workflow alone, and a request of
+ * another workflow read as a contradiction (2026-12-17). A request whose work item the board did not read adds none.
+ */
+export function requestWorkflows(requests: readonly NextRequest[]): string[] {
+  return [...new Set(requests.flatMap((request) => (request.workflow ? [request.workflow] : [])))];
 }
