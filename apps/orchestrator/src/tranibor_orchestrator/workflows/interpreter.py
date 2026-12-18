@@ -249,6 +249,9 @@ MERGE_CONFLICT_FOLLOWS_ON_FAIL = "merge-conflict-follows-on-fail"
 #: person approved (S95-12, ADR 0295 §14): one `publish_step_output` each, after the state is written. Asked
 #: only where the transition declares it: the history of a workflow that does not is the one it was.
 PUBLISH_OUTPUTS = "publish-outputs"
+#: A `when` reads the work item's latest value of a name the last stage neither declares nor wrote (ADR 0331).
+#: Asked only where a `when` leaving the state reads such a name: before this marker it never matched there.
+WHEN_READS_THE_WORK_ITEM = "when-reads-the-work-item"
 
 #: The spec and the plan reach a step's prompt only when its transition declares them in `inputs`
 #: (`spec_markdown`, `plan_markdown`; #909, ADR 0077 §4), as `GET /internal/runs/{id}/ticket` serves them.
@@ -326,6 +329,7 @@ from .interpreter_parts.stages import StagesMixin  # noqa: E402
 from .interpreter_parts.suspension import SuspensionMixin  # noqa: E402
 from .interpreter_parts.system import SystemMixin  # noqa: E402
 from .interpreter_parts.trains import TrainsMixin  # noqa: E402
+from .interpreter_parts.when_values import WhenValuesMixin  # noqa: E402
 
 #: Re-exported for the modules that import them from here (`workflows/trial.py`, tests).
 __all__ = [
@@ -363,6 +367,7 @@ class WorkflowInterpreter(
     SuspensionMixin,
     SystemMixin,
     TrainsMixin,
+    WhenValuesMixin,
 ):
     """One workflow per ticket, deterministic ID `wi-<project>-<tracker_key>`."""
 
@@ -382,6 +387,8 @@ class WorkflowInterpreter(
         self.last_outcome: str | None = None
         #: The outputs of the work item's last stage: a transition's `when` chooses on them (S48-01).
         self.last_outputs: dict[str, Any] | None = None
+        #: The step (its key) whose answer `last_outputs` is: a name it declares is read there (ADR 0331).
+        self.last_stage: str | None = None
         #: The work item's version of each output that the step being played was accepted with, or will be:
         #: what its run produced, or what its person approved. `publish:` publishes these (S95-12).
         self.accepted_versions: dict[str, int] = {}
@@ -592,7 +599,7 @@ class WorkflowInterpreter(
             # so no history of one gains a marker (ADR 0181 C1).
             repairs = engine.declares_repairs and workflow.patched(REPAIRS_DECLARED)
             transition = engine.select_transition(
-                self.state, self.last_outcome, self.last_outputs, repairs=repairs
+                self.state, self.last_outcome, await self._when_values(params, engine), repairs=repairs
             )
             self.last_outcome = None
             await self._note_transition_taken(params, transition)
@@ -644,6 +651,7 @@ class WorkflowInterpreter(
                         "suspended": self.suspension,
                         "last_outputs": self.last_outputs,
                         "prompt_documents_declared": self.prompt_documents_declared,
+                        **({"last_stage": self.last_stage} if self.last_stage else {}),
                         **({"awaited": self.awaited} if self.awaited else {}),
                     }
                 )
@@ -666,6 +674,7 @@ class WorkflowInterpreter(
         # Across a `continue_as_new` the payload carries them; a restarted interpreter reads the last
         # run's back from the database (S48-01).
         self.last_outputs = params.last_outputs or context.get("last_outputs") or None
+        self.last_stage = params.last_stage or context.get("last_stage") or None
         if self.fields_version == 0:  # a `fields_changed` that arrived before the read is newer
             self.fields = dict(context.get("fields") or {})
 
