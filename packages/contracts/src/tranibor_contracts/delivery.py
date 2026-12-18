@@ -56,6 +56,20 @@ EVIDENCE_FACTS: tuple[str, ...] = (
 )
 
 
+def _is_none(value: Any) -> bool:
+    """A field added later is not written while it holds its default (`exclude_if`), so a document that
+    does not use it is written byte for byte as before it and a reader built before the field still reads
+    it. A field-level rule, not a wrap serializer: the served OpenAPI keeps each section's typed shape."""
+    return value is None
+
+
+#: One path pattern of the Git LFS objects a repository's runner downloads (#3254), as `git lfs fetch
+#: --include` reads it: the runner joins them with commas, so a pattern holds none.
+LfsPattern = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^,]+$")]
+#: The patterns of `lfs_fetch`, `*` for every LFS object.
+LfsPatterns = Annotated[list[LfsPattern], Field(min_length=1, max_length=50)]
+
+
 class _Section(BaseModel):
     """Base: unknown fields are refused, like the schemas; each section is the plugin's."""
 
@@ -75,6 +89,9 @@ class Repository(_Section):
     base_branch: str
     work_branch: str
     clone_depth: int = Field(default=50, ge=1)
+    #: The Git LFS objects the runner downloads (#3254), the project's `lfs_fetch`; absent: none, the LFS
+    #: files stay pointers and the agent's task lists them.
+    lfs_fetch: LfsPatterns | None = Field(default=None, exclude_if=_is_none)
 
 
 class Commands(_Section):
@@ -272,6 +289,9 @@ class RepoConfig(_Section):
     default_branch: str = "main"
     language: Literal["python", "node", "go", "java", "dotnet", "rust", "other"] | None = None
     clone_depth: int = Field(default=50, ge=1)
+    #: The Git LFS objects a run downloads into its workspace (#3254): path patterns as `git lfs fetch
+    #: --include` reads them, `*` for every one. Absent: none, the LFS files stay pointers.
+    lfs_fetch: LfsPatterns | None = Field(default=None, exclude_if=_is_none)
     branch_prefix: str = "choregos/"
     test_command: str | None = None
     lint_command: str | None = None
