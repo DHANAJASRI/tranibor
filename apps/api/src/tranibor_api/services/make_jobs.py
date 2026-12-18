@@ -43,6 +43,7 @@ from tranibor_core.make import (
     image_digest,
     recipe_tools,
 )
+from tranibor_core.recipe_parameters import ParametersError, checked, params_problem, read_parameters
 from tranibor_core.render_check import LOST, SILENT, TOLD, WAIT
 
 from ..db.models import (
@@ -101,12 +102,38 @@ def _file_ids(inputs: dict[str, Any]) -> list[str] | None:
     return list(ids)
 
 
+#: The refusal of a recipe's parameters or of their values (ADR 0334 §5, S102-05).
+PARAMS_REFUSED: Final = "params_refused"
+
+
+def checked_parameters(inputs: dict[str, Any]) -> None:
+    """A make's `parameters` and `params` (ADR 0334 §5): the form in the closed subset, the values within it.
+    Refused (422 `params_refused`) with a sentence that names the parameter, the row and the column."""
+    if "parameters" not in inputs and "params" not in inputs:
+        return
+    try:
+        checked(inputs.get("parameters"), inputs.get("params"))
+    except ParametersError as refused:
+        raise ApiError(422, "Unprocessable Entity", str(refused), extra={"code": PARAMS_REFUSED}) from refused
+
+
+def current_params(kept: dict[str, Any] | None, recipe: Recipe) -> dict[str, Any]:
+    """The values the next run of `recipe` takes: its owner's (`kept`, read by
+    `person_artifacts.recipe_params_of` for this script) when they fit its form, else the ones it ran with."""
+    if recipe.parameters is None:
+        return {}
+    if kept is not None and params_problem(read_parameters(recipe.parameters), kept) is None:
+        return dict(kept)
+    return dict(recipe.params)
+
+
 async def check_proposal(
     session: AsyncSession, record: AgentSessionRecord, inputs: dict[str, Any]
 ) -> dict[str, Any]:
     """A make the assistant proposes names only files of this discussion that are ready documents, and only
     tools its person may call in Ask (ADR 0334 §1): refused (422) before any card is shown otherwise. Returns
     the inputs as they are."""
+    checked_parameters(inputs)
     ids = _file_ids(inputs)
     if ids is not None:
         await discussion_files.kept_documents(session, record.id, ids)
@@ -147,10 +174,18 @@ async def inputs_of(
 
 
 async def start(
-    session: AsyncSession, principal: Principal, record: AgentSessionRecord, question: str, script: str | None
+    session: AsyncSession,
+    principal: Principal,
+    record: AgentSessionRecord,
+    question: str,
+    script: str | None,
+    *,
+    parameters: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
 ) -> tuple[WorkItem, str]:
     """The person's gesture: starts the make of this discussion with the request and the script, as its
-    person. Returns the work item and the personal space's slug."""
+    person, and the script's parameters with their values when it declares any (ADR 0334 §5). Returns the
+    work item and the personal space's slug."""
     from ..decision_session import require_person_session
 
     require_person_session(principal, "starting a make")
@@ -163,11 +198,15 @@ async def start(
         raise unprocessable("a make runs a `script`: it has none")
     if len(written) > SCRIPT_CHARS:
         raise unprocessable(f"a make's script is at most {SCRIPT_CHARS} characters")
+    given: dict[str, Any] = {"question": asked, "script": written}
+    if parameters is not None or params:
+        given |= {"parameters": parameters, "params": params or {}}
+        checked_parameters(given)
     row = await session.get(AssistantInstallation, record.installation_id) if record.installation_id else None
     organisation = await session.get(Organization, record.org_id)
     if row is None or organisation is None:
         raise conflict("this discussion has no assistant: it has no task to run")
-    fields, handed, documents = await inputs_of(session, record, {"question": asked, "script": written})
+    fields, handed, documents = await inputs_of(session, record, given)
     return await assistant_tasks.run_now(
         session,
         principal,
@@ -328,6 +367,7 @@ async def _write(
         if revision.recipe is not None and revision.recipe.get("run_id") != made.run_id:
             unchanged.append(revision.id)  # the same content as the latest version: no new version
         if revision.recipe is None:
+            parameters, params = _form(fields)
             revision.recipe = Recipe(
                 question=question or "-",
                 script=script or "-",
@@ -340,6 +380,8 @@ async def _write(
                 output=name,
                 # The operations its script calls through the tool bridge (ADR 0334 §1), checked at its start.
                 tools=_tools_of(fields),
+                parameters=parameters,
+                params=params,
             ).model_dump(mode="json")
         # A recipe run again is a request of its own: its check may be proposed again twice, as a make's.
         attempt = 0 if again is not None else await _attempt(session, revision)
@@ -355,6 +397,18 @@ def _tools_of(fields: dict[str, Any]) -> list[Any]:
         return recipe_tools(fields.get("tools"))
     except ValueError:
         return []
+
+
+def _form(fields: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """The parameters a make ran with and their values, as its fields carried them (checked when it was
+    started); a form that no longer reads is not kept, and said in the log."""
+    parameters, params = fields.get("parameters"), fields.get("params")
+    try:
+        read, values = checked(parameters, params)
+    except ParametersError as refused:
+        logger.warning("make.parameters_not_kept", error=str(refused)[:200])
+        return None, {}
+    return (dict(parameters) if read is not None and isinstance(parameters, dict) else None), values
 
 
 def told(check: RenderCheck | None) -> str:
@@ -525,12 +579,15 @@ __all__ = [
     "DELIVERY",
     "HANDED",
     "ON_SCHEDULE",
+    "PARAMS_REFUSED",
     "TASK",
     "WAIT_CHECKS",
     "Again",
     "NotYetError",
     "again_of",
     "check_proposal",
+    "checked_parameters",
+    "current_params",
     "deliver",
     "inputs_of",
     "recipe_of",

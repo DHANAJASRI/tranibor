@@ -31,7 +31,9 @@ from __future__ import annotations
 import re
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+
+from .recipe_parameters import PARAMS_FILE, ParametersError, checked
 
 #: The house assistant's task, and the name of its job image in `TRANIBOR_JOB_IMAGES`.
 TASK: Final = "make"
@@ -194,6 +196,21 @@ class Recipe(BaseModel):
     def _bounded_tools(cls, tools: list[RecipeTool]) -> list[RecipeTool]:
         return _bounded(tools)
 
+    #: The form of the script's parameters (ADR 0334 §5, S102-05): a JSON Schema in the closed subset
+    #: `tranibor_core.recipe_parameters` reads, a table included; `None` for a recipe without a form.
+    parameters: dict[str, Any] | None = None
+    #: The values it ran with, which the script read in `params.json`: beside the script, outside it and its
+    #: digest. The values its next run takes are its owner's current ones (`artifact_heads.recipe_params`).
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _values_fit_the_form(self) -> Recipe:
+        try:
+            checked(self.parameters, self.params)
+        except ParametersError as refused:
+            raise ValueError(str(refused)) from refused
+        return self
+
 
 __all__ = [
     "COMMAND",
@@ -210,6 +227,7 @@ __all__ = [
     "MAX_TOOL_CONNECTORS",
     "MAX_TOOL_OPERATIONS",
     "MEMORY",
+    "PARAMS_FILE",
     "QUESTION_CHARS",
     "SCRIPT_CHARS",
     "TASK",
