@@ -280,6 +280,10 @@ SEND_BACK_AFTER_CHANGES_REQUESTED = "send-back-after-changes-requested"
 #: once both are done. Before this marker the three ran one after the other, about 1.2 s of every run's
 #: settling. Asked only for a run a person did not stop: such a run's diff is not collected.
 DIFF_BESIDE_THE_SPEND = "diff-collected-beside-the-spend"
+#: The steps a workflow's `parallel:` group starts together from one state run at the same time, and the work
+#: item moves to the group's `join` once every one passed (ADR 0330). Asked only when the selected step
+#: belongs to a group: no history before this marker holds a workflow that declares one.
+PARALLEL_STEPS = "parallel-steps"
 
 
 def _attempts_ceiling(context: dict[str, Any], actor: Any) -> int | None:
@@ -315,6 +319,7 @@ from .interpreter_parts.helpers import (  # noqa: E402, F401
     wait_signal,
 )
 from .interpreter_parts.humans import HumansMixin  # noqa: E402
+from .interpreter_parts.parallel import ParallelMixin  # noqa: E402
 from .interpreter_parts.refusals import RefusalsMixin  # noqa: E402
 from .interpreter_parts.resume import ResumeMixin  # noqa: E402
 from .interpreter_parts.stages import StagesMixin  # noqa: E402
@@ -347,6 +352,7 @@ def _is_a_trial(exc: BaseException) -> bool:
 
 @workflow.defn(name="WorkflowInterpreter", sandboxed=False)
 class WorkflowInterpreter(
+    ParallelMixin,  # first: it wraps the gates, the requests and the suspension of a group's steps
     AwaitingMixin,
     ExternalMixin,
     GatesMixin,
@@ -603,7 +609,8 @@ class WorkflowInterpreter(
             kind = engine.actor_kind(transition)
             # A job (ADR 0056) runs in a run like an agent; no history holds one before it existed.
             if kind in ("agent", "job"):
-                decision = await self._run_stage(params, engine, transition, context)
+                # Alone, or with the steps its `parallel:` group starts (ADR 0330): the step that decided.
+                transition, decision = await self._run_step(params, engine, transition, context)
             elif kind == "decision":
                 # ADR 0121: no history holds one, the validator refused it until it ran (S52-01).
                 decision = await self._run_decision(params, engine, transition, context)
