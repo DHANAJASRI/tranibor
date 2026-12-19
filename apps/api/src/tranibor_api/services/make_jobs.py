@@ -66,6 +66,7 @@ from .conversation_report import UNTRUSTED_CLOSE, UNTRUSTED_OPEN
 from .conversation_turns import QUOTED_PREFIX
 from .conversation_web import is_tainted
 from .handed_files import HandedFile, slug
+from .recipe_proposals import keeps_values, revises
 
 logger = get_logger("tranibor.make_jobs")
 
@@ -131,8 +132,9 @@ async def check_proposal(
     session: AsyncSession, record: AgentSessionRecord, inputs: dict[str, Any]
 ) -> dict[str, Any]:
     """A make the assistant proposes names only files of this discussion that are ready documents, and only
-    tools its person may call in Ask (ADR 0334 §1): refused (422) before any card is shown otherwise. Returns
-    the inputs as they are."""
+    tools its person may call in Ask (ADR 0334 §1): refused (422) before any card is shown otherwise. An
+    automation also names only the reads this discussion called (`recipe_proposals.check_recipe`, ADR 0334
+    §6). Returns the inputs as they are."""
     checked_parameters(inputs)
     ids = _file_ids(inputs)
     if ids is not None:
@@ -146,6 +148,9 @@ async def check_proposal(
         if organisation is None or user is None:
             raise conflict("this discussion has no person: it proposes no make with tools")
         await check_at_start(session, await personal_space(session, organisation, user), user, inputs)
+    from .recipe_proposals import check_recipe
+
+    await check_recipe(session, record, inputs)
     return inputs
 
 
@@ -364,6 +369,24 @@ async def _write(
         except (person_artifacts.ArtifactRefusedError, ApiError) as refused:
             skipped.append(f"{name}: {refused}"[:300])
             continue
+        if again is None and revises(revision.recipe, made.run_id, fields):
+            # The same content made by a changed recipe is still its next version (ADR 0334 §6): the recipe
+            # kept beside an artifact is the one that made its latest version.
+            _, revision = await person_artifacts.write_revision(
+                session,
+                store,
+                org_id=record.org_id,
+                owner_user_id=user.id,
+                origin=record.id,
+                name=name,
+                type_=out.type,
+                data=data,
+                layout="page" if out.type == "html" else None,
+                title=name,
+                provenance=provenance,
+                restricted=restricted,
+                new_version=True,
+            )
         if revision.recipe is not None and revision.recipe.get("run_id") != made.run_id:
             unchanged.append(revision.id)  # the same content as the latest version: no new version
         if revision.recipe is None:
@@ -383,6 +406,12 @@ async def _write(
                 parameters=parameters,
                 params=params,
             ).model_dump(mode="json")
+            if again is None:
+                # A revision proposed with the values its previous recipe ran with keeps the owner's own,
+                # set in the form since, when they fit its form (ADR 0334 §6).
+                await person_artifacts.carry_recipe_params(
+                    session, revision, lambda previous, kept: keeps_values(previous, kept, fields)
+                )
         # A recipe run again is a request of its own: its check may be proposed again twice, as a make's.
         attempt = 0 if again is not None else await _attempt(session, revision)
         await render_checks.mark(session, revision, attempt=attempt)
@@ -507,6 +536,12 @@ def _tell(
             frame.append(f"- `{revision.name}`, version {revision.version}: {told(check)}")
         names = ", ".join(f"{r.name} (version {r.version})" for r in revisions) or "nothing"
         notice = f"The make ended: it made {names}, in this discussion's artifacts."
+        if revisions and (item.fields or {}).get("parameters") is not None:
+            frame.append(
+                "Its values are a form on the artifact's page (ADR 0334 §5): the person changes them there, "
+                "with no new make and no new version. Propose the make again only for a change of its "
+                "script, its tools or its form: it becomes the next version of the same artifact."
+            )
     if skipped:
         frame.append("Not delivered: " + "; ".join(skipped))
     if said := _said_of_batch(batch):
