@@ -350,6 +350,8 @@ async def test_every_route_asks_the_one_function(
         # S102-12: the delegation an automation reads under, of an artifact no make wrote.
         ("/delegation", "GET"): (409, "no_recipe"),
         ("/delegation", "POST"): (409, "no_recipe"),
+        # S102-16: the calls a run made, when the work item named is not one of its runs.
+        ("/runs/{run_id}/calls", "GET"): (404, None),
     }
 
     async def grant_of(artifact: str) -> str:
