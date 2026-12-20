@@ -3273,6 +3273,14 @@ it nothing breaks: the index serves full-text only and the knowledge page says s
 database: `CREATE EXTENSION vector;` as a superuser, then `ALTER TABLE knowledge_chunks ADD COLUMN
 embedding_vec vector;` as the owner of the schema, then **reindex** each index base.
 
+**A document the index refused** (#3370). With the embedding model not enabled for the usage `embed` in
+the organisation's catalogue (*Admin → Models*), indexing a document raises `ModelNotAllowedError`. The
+document is then `index_failed`, not `ready`, with the catalogue's sentence in its `error`; the base's
+page, its documents list (the *Failed* filter) and `tranibor knowledge apply` show it, and the base's
+`index.embedding_refusal` and its banner say it before any upload. `tranibor knowledge eval` says that
+a base has no passages instead of printing a recall of 0.0. Enable `embed` for the model, then reindex the base:
+its `index_failed` documents are indexed again and go back to `ready`.
+
 **Checking the sign-in configuration from the console.** *Admin → Identity* shows a read-only card,
 "How people sign in to this instance", for the platform administrator, as grouped lists (OpenID Connect,
 MCP OAuth, sessions and bootstrap) with a copy button on the identifiers: the OIDC issuer, client id and
@@ -3720,6 +3728,26 @@ value>` on the first model call. Nothing said the key had never resolved.
 
 If the API refuses to start with `réglages non résolus`, fix the source of the secret — the key
 is missing where it is stored, not where it is read.
+
+## Upgrading past 0.33.2: `docker compose up` pulls the release's images instead of building them
+
+(#3219.) Each platform service of `compose.yaml` now names the release's image beside its `build:`: the API, the
+migrations and the seed `ghcr.io/graalsystems/tranibor-api-local` (the production API image under another name), the workers `tranibor-orchestrator-local` and the console
+`tranibor-web-local`, all at `TRANIBOR_VERSION` (the repository's version, written by `tools/bump_version.py`; set it in
+`.env` to pin another). Without a `pull_policy`, Compose tries to pull first and builds from source if the registry does
+not have the image. The three `-local` images are pulled or built together, never mixed (the API's schema and the
+workers stay one version): once a release has published them, the first `up` pulls (no account needed) and is ready in the time
+a download takes; before that, it builds as it always did. `docker compose up --build` forces the build from your working
+copy. The two `-local` images are new, published beside `tranibor-web` and `tranibor-orchestrator`, which do not change:
+the production console is still built without development sign-in, and the production workers without the Docker CLI.
+`web-local` is `docker/web.Dockerfile` built with development sign-in and the demo project (`/p/demo`) and the API at
+`http://api:8000`, because Next.js bakes `NEXT_PUBLIC_*` when it builds; the API itself refuses development sign-in
+outside `dev` and `test`.
+
+The pulled console does not prefill the email: it asks for the administrator's (`TRANIBOR_ADMIN_EMAIL`, default as in
+`compose.yaml`). A console you build (`up --build`) fills it in, including a `TRANIBOR_ADMIN_EMAIL` of your own. Build
+too for a TLS-inspecting proxy and for any change of your own. The CI's `local-install` job runs the from-source path.
+Nothing to migrate: the volumes are the same.
 
 ## Upgrading past 0.32.10: a step's prompt holds the spec and the plan it declares
 

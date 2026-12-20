@@ -307,7 +307,7 @@ jobs:
       matrix:
         # `image` carries its own keys through `include`; `platform` is a dimension. Two
         # `include`s that add the same key to every combination would overlap.
-        image: [api, orchestrator, tools, web, runner, laya, outpost, relay]
+        image: [api, orchestrator, tools, web, runner, laya, outpost, relay, api-local, web-local, orchestrator-local]
         platform: [amd64, arm64]
         include:
           - { image: api, file: docker/api.Dockerfile, target: api }
@@ -321,6 +321,25 @@ jobs:
           # The relay, and the agent a personal installation runs to dial it (ADR 0244, S89-43): one wheel,
           # one image. The bundle's `relay-agent` service runs it at the release's digest.
           - { image: relay, file: docker/relay.Dockerfile, target: "" }
+          # The two images only the local install runs (`compose.yaml`, #3219), so that `docker compose up`
+          # pulls instead of building. They sit BESIDE `web` and `orchestrator`, never in their place: the
+          # production console is built without development sign-in, and the production workers without the
+          # Docker CLI. The API refuses development sign-in outside `dev`/`test`, so `web-local` is inert
+          # against a production API.
+          - image: web-local
+            file: docker/web.Dockerfile
+            target: ""
+            # The arguments `compose.yaml` passes, but the email: the API on the compose network, development
+            # sign-in and the demo project. No `NEXT_PUBLIC_DEV_LOGIN_EMAIL`: it only prefills the login form
+            # (`apps/web/src/app/login/page.tsx`), so the pulled console asks for the admin's email.
+            args: |
+              TRANIBOR_API_URL=http://api:8000
+              NEXT_PUBLIC_DEV_LOGIN=true
+              NEXT_PUBLIC_DEV_LOGIN_NEXT=/p/demo
+          # The local install's API: `api` again under its own name, so the three `-local` images come from one
+          # release or none (#3219). Same Dockerfile, target and arguments as `api`: the build cache makes it free.
+          - { image: api-local, file: docker/api.Dockerfile, target: api }
+          - { image: orchestrator-local, file: docker/api.Dockerfile, target: worker-local }
     env:
       # Pushed by digest; the manifest job gives it its tags.
       IMAGE: ghcr.io/graalsystems/tranibor-${{ matrix.image }}
@@ -358,7 +377,10 @@ jobs:
             ${{ matrix.image == 'api' && 'outpost=dist/outpost' || '' }}
           platforms: linux/${{ matrix.platform }}
           # The About panel shows which commit the image was built from (S42-12, `GET /edition`).
-          build-args: REVISION=${{ github.sha }}
+          # One argument per line; `matrix.args` is empty but for the local console (#3219).
+          build-args: |
+            REVISION=${{ github.sha }}
+            ${{ matrix.args }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           sbom: true
@@ -402,7 +424,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, orchestrator, tools, web, runner, laya, outpost, relay]
+        image: [api, orchestrator, tools, web, runner, laya, outpost, relay, api-local, web-local, orchestrator-local]
     env:
       IMAGE: ghcr.io/graalsystems/tranibor-${{ matrix.image }}
     steps:

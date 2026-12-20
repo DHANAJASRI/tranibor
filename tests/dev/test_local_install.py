@@ -307,3 +307,17 @@ def test_the_default_runner_is_the_repositorys_release() -> None:
     defaults |= set(re.findall(r"^TRANIBOR_RUNNER_VERSION=(.*)$", (ROOT / ".env.example").read_text(), re.M))
     assert defaults == {version}, f"the default runner is {sorted(defaults)}, the repository {version}"
     assert compose.count("${TRANIBOR_RUNNER_VERSION:-") == 2, "the runner and the procurement job image"
+
+
+def test_the_default_platform_version_is_the_repositorys_release() -> None:
+    """#3219: `docker compose up` pulls the release's api, `-orchestrator-local` and `-web-local` when the
+    registry has them: the default version is written by `tools/bump_version.py` with the rest, like the
+    runner's. The `build:` under each is what the pull falls back on."""
+    import tomllib
+
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    compose = COMPOSE.read_text(encoding="utf-8")
+    defaults = set(re.findall(r"\$\{TRANIBOR_VERSION:-([^}]+)\}", compose))
+    assert defaults == {version}, (
+        f"the default platform version is {sorted(defaults)}, the repository {version}"
+    )

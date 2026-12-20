@@ -906,12 +906,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The from-source path (#3219): `compose.yaml` names the release's images too, which cannot contain the
+      # change under test. `build` makes them from this checkout, and `up --build` below keeps it that way.
       - name: build the images
         run: docker compose build
       - name: docker compose up
         run: |
           start=$(date +%s)
-          docker compose up -d --wait --wait-timeout 600
+          docker compose up -d --build --wait --wait-timeout 600
           echo "healthy after $(( $(date +%s) - start )) s (images already built)"
       # The demo project's work item, then the procurement project's (S85-11): its seeded consultation
       # holds three offers handed by a person and waits in `received`; the check starts it.
