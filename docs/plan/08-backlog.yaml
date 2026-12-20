@@ -10308,3 +10308,18 @@ stories:
       - "The administration has an entry Automations (`/admin/automations`) that holds the setting `automations` and the reads granted to automations; the Ask page no longer shows them"
       - "The administration's entry of the Ask page is named Ask"
     notes: "Asked by the product owner: the administration's entry of the Ask page is named Ask, the automations get their own."
+  - id: S90-23
+    title: "feat(web): an agent's Contents tab shows everything a version is made of, as text"
+    stream: S90
+    sprint: 5
+    priority: 2
+    size: M
+    depends_on: [S90-22]
+    acceptance:
+      - "The agent's page has a Contents tab (`?tab=contents`, `&version=N`), read-only, for the version shown"
+      - "The instructions are shown whole, never folded, copyable, with the output language"
+      - "Each skill the version binds shows its files through the skill version API, at the pinned version, else at the skill's current one, which it says; a skill the reader cannot read says so and the tab still shows"
+      - "A code agent's image, command and digest pinning; each MCP server's connector or plugin profile, what it runs and the tools it grants and offers, from existing APIs"
+      - "Each eval case's input and expectations; the whole spec as YAML, copyable, showing no more than the Definition tab"
+      - "No API or contract change; no rendered or sent prompt is shown (ADR 0015, ADR 0141 §5)"
+    notes: "Asked by the owner on 2026-12-20: people can see the content of agents (prompts, code). A remote agent shows its pinned card and its spec."
