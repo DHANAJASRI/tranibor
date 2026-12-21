@@ -9101,6 +9101,20 @@
    },
    {
     "default": null,
+    "name": "audit",
+    "nullable": true,
+    "server_default": null,
+    "type": "Json()"
+   },
+   {
+    "default": "False",
+    "name": "audit_after_sync",
+    "nullable": false,
+    "server_default": "<sqlalchemy.sql.elements.False_ object>",
+    "type": "Boolean()"
+   },
+   {
+    "default": null,
     "name": "owner_project",
     "nullable": true,
     "server_default": null,

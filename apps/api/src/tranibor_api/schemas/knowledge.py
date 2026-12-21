@@ -87,6 +87,8 @@ class KnowledgeBasePatch(Dto):
     serving_mode: ServingMode | None = None
     #: a `files` base indexed anyway, for its eval and its audit; still served as files (S88-07)
     indexed: bool | None = None
+    #: audit again after each sync that changed the base, changed pairs only (S88-14)
+    audit_after_sync: bool | None = None
     status: Literal["active", "archived"] | None = None
     #: `agent:manage` only, like the rest of the reach (S42-11)
     restricted: bool | None = None
@@ -227,6 +229,10 @@ class KnowledgeBaseDto(Dto):
     last_synced_at: datetime | None = None
     #: the last distillation into a principles skill (S33-05)
     distillation: dict[str, Any] | None = None
+    #: the last audit (S88-09): pairs, verdicts, dropped, conflicts, spend, status
+    audit: dict[str, Any] | None = None
+    #: audit again after each sync that changed the base (S88-14)
+    audit_after_sync: bool = False
     #: the project this base was created from (S39-14): its owners curate it and widen its reach
     owner_project: str | None = None
     #: people read it only through a grant; a run is served it only for a person who reads it (ADR 0097)
@@ -290,6 +296,28 @@ class KnowledgeHealth(Dto):
     chunks: int
     eval: KnowledgeHealthEval
     lines: list[KnowledgeHealthLine]
+
+
+class KnowledgeAuditEstimate(Dto):
+    """What an audit would judge and cost now (S88-09), with no model call."""
+
+    passages: int
+    pairs: int
+    #: candidate pairs the cap left out
+    left_out: int
+    #: pairs not judged before, each one call
+    calls: int
+    reused: int
+    model: str
+    #: none when the model has no price in the catalogue
+    price_usd: float | None = None
+    #: `embedding` when neighbours come from stored vectors, `words` otherwise
+    mode: str
+
+
+class KnowledgeAuditRequest(Dto):
+    #: a cap below the platform's budget
+    max_usd: float | None = Field(default=None, gt=0, le=1000)
 
 
 class KnowledgeConflictSide(Dto):

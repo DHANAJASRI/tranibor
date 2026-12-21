@@ -4742,6 +4742,23 @@ export type ProjectKnowledgeBaseCreate = {
   language?: "simple" | "french" | "english" | "german" | "spanish" | "italian" | "dutch" | "portuguese";
 };
 
+export type KnowledgeAuditEstimate = {
+  passages: number;
+  pairs: number;
+  /** candidate pairs not judged: past the cap, or never considered as neighbours */
+  left_out: number;
+  calls: number;
+  reused: number;
+  model: string;
+  price_usd?: number | null;
+  /** `embedding` or `words`: where the neighbours come from */
+  mode: string;
+};
+
+export type KnowledgeAuditRequest = {
+  max_usd?: number | null;
+};
+
 export type KnowledgeConflictSide = {
   /** none once the document left the base */
   document_id?: string | null;
@@ -4827,6 +4844,8 @@ export type KnowledgeBasePatch = {
   serving_mode?: "files" | "index" | null;
   /** A `files` base indexed anyway, for its eval and its audit, and still served as files (S88-07, ADR 0346 §3); an `index` base is always indexed */
   indexed?: boolean | null;
+  /** Audit again after each sync that changed the base, changed pairs only (S88-14) */
+  audit_after_sync?: boolean | null;
   status?: "active" | "archived" | null;
   /** `agent:manage` only, like the rest of the reach (S42-11) */
   restricted?: boolean | null;
@@ -5274,6 +5293,12 @@ export type KnowledgeBase = {
   language?: "simple" | "french" | "english" | "german" | "spanish" | "italian" | "dutch" | "portuguese";
   /** Whether its documents are cut and embedded: always for `index`, by choice for `files` (S88-07) */
   indexed?: boolean;
+  /** audit again after each sync that changed the base (S88-14) */
+  audit_after_sync?: boolean;
+  /** the last audit (S88-09): status, pairs, left_out, judged, reused, verdicts, dropped, conflicts, spent_usd, model, mode */
+  audit?: {
+    [key: string]: unknown;
+  } | null;
   status: string;
   document_count?: number;
   documents_by_status?: {
@@ -11008,6 +11033,7 @@ export interface Operations {
   eraseAssistantSubject: { method: "POST"; path: "/orgs/{org}/assistants/{slug}/erasure"; body: SubjectErasureRequest; response: SubjectErasure };
   eraseMyAssistantData: { method: "DELETE"; path: "/me/assistants/{org}/{slug}"; body: never; response: UserErasure };
   eraseProject: { method: "POST"; path: "/projects/{id}/erase"; body: ProjectEraseRequest; response: ProjectErasure };
+  estimateKnowledgeAudit: { method: "GET"; path: "/orgs/{org}/knowledge/{slug}/audit/estimate"; body: never; response: KnowledgeAuditEstimate };
   estimateKnowledgeDistillation: { method: "GET"; path: "/orgs/{org}/knowledge/{slug}/distill/estimate"; body: never; response: KnowledgeDistillEstimate };
   exchangeDevicePairing: { method: "POST"; path: "/auth/device/session"; body: DevicePairingExchange; response: void };
   exportAgent: { method: "GET"; path: "/orgs/{org}/agents/{slug}/export"; body: never; response: S.AgentExport };
@@ -11565,6 +11591,7 @@ export interface Operations {
   startAgentTrial: { method: "POST"; path: "/orgs/{org}/agent-trials"; body: AgentTrialCreate; response: AgentTrial };
   startDeviceSignIn: { method: "POST"; path: "/auth/device"; body: DeviceAuthorizationRequest; response: DeviceAuthorization };
   startGitHubAppManifest: { method: "POST"; path: "/platform/github-app/manifest"; body: GitHubAppManifestRequest; response: GitHubAppManifestStart };
+  startKnowledgeAudit: { method: "POST"; path: "/orgs/{org}/knowledge/{slug}/audit"; body: KnowledgeAuditRequest; response: KnowledgeBase };
   startMyConversationJob: { method: "POST"; path: "/me/conversations/{conversation_id}/jobs"; body: ConversationJobCreate; response: ConversationJob };
   startMyLinkedAccount: { method: "POST"; path: "/me/linked-accounts/{provider}/start"; body: never; response: LinkedAccountStart };
   startMyPasskeyRegistration: { method: "POST"; path: "/me/passkeys/options"; body: never; response: PasskeyRegistrationOptions };
