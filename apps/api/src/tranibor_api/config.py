@@ -394,7 +394,7 @@ class Settings(BaseSettings):
     #: `enforce` (refuse at publication).
     hosted_cosign: Literal["off", "warn", "enforce"] = "off"
     #: Who may sign a hosted image (S41-14): a public key cosign reads (a path, the chart mounts the
-    #: operator's Secret at `/etc/choregos/cosign/cosign.pub`, or a KMS URI), or keyless, the
+    #: operator's Secret at `/etc/tranibor/cosign/cosign.pub`, or a KMS URI), or keyless, the
     #: certificate identity and its OIDC issuer as regular expressions matched whole. Neither, or
     #: both: nothing verifies, and `enforce` refuses every image.
     hosted_cosign_key: str = ""
@@ -600,8 +600,7 @@ class Settings(BaseSettings):
     content_origin: str = ""
     #: Where the native `tranibor` binaries, their `SHA256SUMS` and `manifest.json` lie (S62-07 puts
     #: them there in the API image). An absent directory is a build that bundles no CLI: the download
-    #: routes answer 404 and say where the GitHub release is (S62-08, `routers/cli_downloads.py`). At this
-    #: default, the former `/opt/choregos/cli` is read when only it exists (ADR 0226, R9b).
+    #: routes answer 404 and say where the GitHub release is (S62-08, `routers/cli_downloads.py`).
     cli_dir: str = "/opt/tranibor/cli"
     #: Where the native `tranibor-outpost` binaries (the person's runner, four files: Linux and macOS), their
     #: `SHA256SUMS` and `manifest.json` lie (S89-26b puts them there in the API image). An absent
