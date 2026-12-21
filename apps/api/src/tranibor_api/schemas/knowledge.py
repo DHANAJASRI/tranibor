@@ -294,7 +294,7 @@ class KnowledgeHealth(Dto):
 
 class KnowledgeEvalCase(Dto):
     question: str = Field(min_length=1, max_length=2000)
-    #: the documents expected among the first results, by file name or title
+    #: the documents expected among the first results, by file name or by a title only one document bears
     expected: list[str] = Field(min_length=1, max_length=20)
     #: the section expected to answer, by its headings (`Encryption > In transit`, or only `In transit`)
     section: str | None = Field(default=None, max_length=500)
@@ -345,6 +345,10 @@ class KnowledgeCitation(Dto):
     score: float
     #: an `external` base: where the document lives at its source
     source_url: str | None = None
+    #: the lifecycle its document's OKF header declares (ADR 0174); `stable` without one
+    status: Literal["draft", "stable", "deprecated"] = "stable"
+    #: computed when searched: now is past the document's `stale_after`
+    stale: bool = False
 
 
 class KnowledgeSearchResult(Dto):
