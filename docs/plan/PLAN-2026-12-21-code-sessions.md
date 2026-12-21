@@ -219,7 +219,10 @@ The heart of the stream. Files:
   `tranibor_core.recap.parse_journal` and `build_recap(events, stage=..., task=..., max_chars=8000)`.
 - **Refused gates**: move or wrap `gate_failures_of` (orchestrator, `activities/gates.py`) so the API reads the same
   verdicts from the run's `gate.outcome` events without importing the orchestrator (respect the layering guards; a
-  pure reducer in `tranibor_core` both import is the expected shape).
+  pure reducer in `tranibor_core` both import is the expected shape). Done: `tranibor_core.gate_verdicts.refusals`; `annotations` is the list of points the verdict
+  names, as the platform keeps them. `recap.withheld` is true, and its text empty, when
+  the project's `sandbox.prompt_injection` is `block` (the default) and the recap holds an excerpt the guard flags;
+  under `warn` or `ignore` the flagged excerpt alone is replaced.
 - **CI log**: the last 200 lines of `item.documents["ci_logs"]`, through the platform's redaction
   (`tranibor_core.redaction`), with `ci_ref`.
 - **Question**: the item's `pending_request` (its payload's question text).
