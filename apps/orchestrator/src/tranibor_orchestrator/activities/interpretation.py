@@ -17,7 +17,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 from tranibor_api.db.models import ArtifactRecord, Event, Run, WorkflowDef, WorkItem
 from tranibor_api.services import persist_event, work_item_workflow, workflow_model
 from tranibor_api.services.budgets import ticket_budget, ticket_spent
-from tranibor_contracts import EventType, artifact_digest, inline_bytes, wire
+from tranibor_contracts import EventType, artifact_digest, inline_bytes
 from tranibor_core import utcnow
 from tranibor_core.domain import TRIAL_STATE
 from tranibor_core.dsl.measured import stored_outputs
@@ -354,8 +354,8 @@ async def record_migration(payload: dict[str, Any]) -> dict[str, Any]:
         # events already persisted; the event persists `key` since S45-39 (and still reads `cle`).
         key = str(require_key(payload, "key"))
         types = (
-            *wire.event_type_twins(EventType.WORKITEM_MIGRATED),
-            *wire.event_type_twins(EventType.WORKITEM_MIGRATION_REFUSED),
+            EventType.WORKITEM_MIGRATED,
+            EventType.WORKITEM_MIGRATION_REFUSED,
         )
         recorded = (
             await session.execute(select(Event).where(Event.work_item_id == item.id, Event.type.in_(types)))
@@ -414,7 +414,7 @@ async def escalation_context(payload: dict[str, Any]) -> dict[str, Any]:
                 select(Event)
                 .where(
                     Event.work_item_id == item.id,
-                    Event.type.in_(wire.event_type_twins(EventType.WORKITEM_STATE_CHANGED)),
+                    Event.type == EventType.WORKITEM_STATE_CHANGED,
                 )
                 .order_by(Event.ts.desc())
             )
