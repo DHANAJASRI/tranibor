@@ -75,7 +75,15 @@ for (const width of [1280, 1440, 1920]) {
     // A click in the discussion closes it.
     await page.getByRole("button", { name: "Preview Northwind, version 2" }).click();
     await expect(panel).toBeVisible();
-    await page.getByTestId("composer").getByLabel("Message").click();
+    // The panel stops above the box: Send, the model, the effort and the field are in reach at every width (at 1280 px a
+    // panel down to the bottom covered all four).
+    const composer = page.getByTestId("composer");
+    for (const control of [composer.getByRole("button", { name: "Send" }), composer.getByRole("button", { name: /^Model:/ }), composer.getByRole("button", { name: /^Reasoning effort/ }), composer.getByLabel("Message")]) {
+      const r = (await control.boundingBox())!;
+      const top = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid="composer"]') !== null, [r.x + r.width / 2, r.y + r.height / 2]);
+      expect(top, `${await control.evaluate((el) => el.getAttribute("aria-label") ?? el.tagName)} is in reach`).toBe(true);
+    }
+    await composer.getByLabel("Message").click();
     await expect(panel).toBeHidden();
   });
 }
