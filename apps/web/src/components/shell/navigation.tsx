@@ -51,7 +51,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useId } from "react";
+import { Fragment, useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAdminSections } from "@/lib/admin-sections";
 import { api } from "@/lib/api";
@@ -63,6 +63,7 @@ import { shortId } from "@/lib/audit";
 import { useSession } from "@/lib/session";
 import type { AdminSection } from "@/lib/types";
 import { translate, useMessages, type MessageKey } from "@/lib/i18n";
+import { NAV_CAPTION } from "./nav-caption";
 import { RecentResources } from "./recent-resources";
 
 /** A translator, `useMessages().t` in a component (ADR 0241); English when none is given. */
@@ -169,7 +170,25 @@ export const NAV: {
   { href: "/admin", label: "Admin", key: "shell.nav.admin", icone: Settings },
 ];
 
+/**
+ * The pages that are a tab of another entry's space, not an entry of their own (S91-33, product owner's review of
+ * 2026-12-22: seventeen entries made the menu dense): the memories in Knowledge, the plugins in Connectors.
+ */
+export const FOLDED_INTO: Readonly<Record<string, string>> = {
+  "/memories": "/knowledge",
+  "/library/plugins": "/connectors",
+};
+
+/** The organisation's pages the administration lists among its sections (S91-33): what it spends, how its people plug in. */
+export const IN_ADMINISTRATION: readonly string[] = ["/costs", "/integrations"];
+
+function under(prefix: string, pathname: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
 export function isActiveEntry(href: string, pathname: string): boolean {
+  // A space's entry stays current on the pages folded into it.
+  if (Object.entries(FOLDED_INTO).some(([page, entry]) => entry === href && under(page, pathname))) return true;
   // The home is current on itself only: every address starts with `/`.
   if (href === "/") return pathname === "/";
   // Projects own the list (`/projects`; `/projects/new` has its own header) and everything inside a project (`/p/*`).
@@ -218,9 +237,7 @@ export const GROUPS: {
       "/agents",
       "/skills",
       "/knowledge",
-      "/memories",
       "/connectors",
-      "/library/plugins",
       "/library/models",
     ],
   },
@@ -228,7 +245,7 @@ export const GROUPS: {
     titre: "Organisation",
     key: "shell.nav.groupOrganisation",
     hue: GROUP_HUES.configure,
-    entrees: ["/integrations", "/costs", "/admin"],
+    entrees: ["/admin"],
   },
 ];
 
@@ -249,7 +266,7 @@ export function scopeOf(pathname: string): Scope {
   const project = /^\/p\/([^/]+)/.exec(pathname);
   if (project)
     return { kind: "project", slug: decodeURIComponent(project[1]!) };
-  if (pathname === "/admin" || pathname.startsWith("/admin/"))
+  if (under("/admin", pathname) || IN_ADMINISTRATION.some((page) => under(page, pathname)))
     return { kind: "admin" };
   return { kind: "org" };
 }
@@ -463,6 +480,9 @@ export function adminGroups(
       hue: GROUP_HUES.configure,
       entries: [
         page("/admin", t("shell.nav.overview"), LayoutDashboard),
+        // Two organisation pages with addresses of their own, listed here since S91-33.
+        pages("/costs", t("shell.nav.spend"), Wallet),
+        pages("/integrations", t("shell.nav.integrations"), Plug),
         pages("/admin/members", t("shell.nav.members"), Users),
         pages("/admin/groups", t("shell.nav.groups"), UsersRound),
         page("/admin/ask", t("shell.nav.ask"), MessageSquareText),
@@ -606,8 +626,20 @@ export function orgSection(
   pathname: string,
   t: Translate = english,
 ): { entry: NavEntry; hue?: Hue } | undefined {
-  if (scopeOf(pathname).kind === "project") return undefined;
-  for (const group of orgGroups(t)) {
+  const scope = scopeOf(pathname).kind;
+  if (scope === "project") return undefined;
+  // A page folded into a space keeps its own icon in its header, on the hue of the space's family (S91-33).
+  const folded = Object.keys(FOLDED_INTO).find((page) => under(page, pathname));
+  if (folded) {
+    const own = NAV.find((n) => n.href === folded)!;
+    const space = orgGroups(t).find((g) => g.entries.some((e) => e.href === FOLDED_INTO[folded]));
+    return {
+      entry: { href: folded, label: t(own.key), icon: own.icone, active: (path: string) => under(folded, path) },
+      hue: space?.hue,
+    };
+  }
+  // Spend and Integrations are listed by the administration: their header wears its hue.
+  for (const group of scope === "admin" ? adminGroups([], {}, t) : orgGroups(t)) {
     const entry = group.entries.find((e) => e.active(pathname));
     if (entry) return { entry, hue: group.hue };
   }
@@ -793,81 +825,83 @@ export function NavigationList({
   return (
     <>
       <ScopeHeader scope={scope} compact={barre} rail={rail} />
-      {groups.map((group) => {
+      {groups.map((group, rank) => {
         // A title may hold spaces, and `aria-labelledby` reads a space as two ids.
         const titleId = `${id}-${group.title.replace(/[^A-Za-z0-9_-]+/g, "-")}`;
         return (
-          <div key={group.title} className={barre ? "mb-3" : "mt-4"}>
-            {/* A caption, not a heading: the page carries its only h1 and its sections. */}
-            <p
-              id={titleId}
-              className={cn(
-                "px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted",
-                barre && "rail:sr-only",
-              )}
-            >
-              {group.title}
-            </p>
-            <ul aria-labelledby={titleId} className="space-y-0.5">
-              {group.entries.map((entry) => {
-                const Icone = entry.icon;
-                const active = entry.active(pathname);
-                return (
-                  <li key={entry.href}>
-                    <Link
-                      href={entry.href}
-                      aria-current={active ? "page" : undefined}
-                      title={barre && rail ? entry.label : undefined}
-                      data-nav-row
-                      className={cn(
-                        "relative flex items-center rounded-nav-item no-underline",
-                        barre
-                          ? "h-9 gap-2.5 px-1.5 text-[13.5px] pointer-coarse:min-h-11 rail:justify-center rail:px-0"
-                          : "min-h-11 gap-3 px-2 text-sm",
-                        active
-                          ? "bg-surface-muted font-semibold text-ink"
-                          : "text-ink-muted hover:bg-surface-muted/60 hover:text-ink",
-                      )}
-                    >
-                      {/* The tile (ADR 0259): neutral, and filled with the accent when the row is the current one. */}
-                      <span
-                        data-nav-tile
+          <Fragment key={group.title}>
+            <div className={barre ? "mb-5 rail:mb-3" : "mt-4"}>
+              {/* A caption, not a heading: the page carries its only h1 and its sections. */}
+              <p
+                id={titleId}
+                className={cn(NAV_CAPTION, barre && "rail:sr-only")}
+              >
+                {group.title}
+              </p>
+              <ul aria-labelledby={titleId} className="space-y-0.5">
+                {group.entries.map((entry) => {
+                  const Icone = entry.icon;
+                  const active = entry.active(pathname);
+                  return (
+                    <li key={entry.href}>
+                      <Link
+                        href={entry.href}
+                        aria-current={active ? "page" : undefined}
+                        title={barre && rail ? entry.label : undefined}
+                        data-nav-row
                         className={cn(
-                          "grid size-[26px] shrink-0 place-items-center rounded-tile border",
+                          "relative flex items-center rounded-nav-item no-underline",
+                          barre
+                            ? "h-9 gap-2.5 px-1.5 text-[13.5px] pointer-coarse:min-h-11 rail:justify-center rail:px-0"
+                            : "min-h-11 gap-3 px-2 text-sm",
+                          // The label is in the body ink at rest (owner review of 2026-12-22: muted labels
+                          // read as disabled); the current row adds the weight, the surface and the filled tile.
                           active
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-line bg-surface-muted text-ink-muted",
+                            ? "bg-surface-muted font-semibold text-ink"
+                            : "text-ink hover:bg-surface-muted/60",
                         )}
                       >
-                        <Icone
-                          aria-hidden
-                          className="size-[15px]"
-                          strokeWidth={1.75}
-                        />
-                      </span>
-                      <span className={cn(barre && "rail:sr-only")}>
-                        {entry.label}
-                      </span>
-                      {entry.counts && aDecider > 0 && (
-                        <Count
-                          n={aDecider}
+                        {/* The tile (ADR 0259): neutral, and filled with the accent when the row is the current one. */}
+                        <span
+                          data-nav-tile
                           className={cn(
-                            "ml-auto",
-                            barre &&
-                              "rail:absolute rail:-top-0.5 rail:right-0 rail:ml-0 rail:min-w-4 rail:px-1 rail:text-[10px]",
+                            "grid size-[26px] shrink-0 place-items-center rounded-tile border",
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-line bg-surface-muted text-ink-muted",
                           )}
-                        />
-                      )}
-                    </Link>
-                    {/* What the person opened lately, under Ask (organisation level only). */}
-                    {entry.href === "/ask" && scope.kind === "org" && (
-                      <RecentResources pathname={pathname} compact={barre} />
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+                        >
+                          <Icone
+                            aria-hidden
+                            className="size-[15px]"
+                            strokeWidth={1.75}
+                          />
+                        </span>
+                        {/* One line: a long label (the inbox in French) is cut, never wrapped onto a second line. */}
+                        <span className={cn("min-w-0 truncate", barre && "rail:sr-only")}>
+                          {entry.label}
+                        </span>
+                        {entry.counts && aDecider > 0 && (
+                          <Count
+                            n={aDecider}
+                            className={cn(
+                              "ml-auto",
+                              barre &&
+                                "rail:absolute rail:-top-0.5 rail:right-0 rail:ml-0 rail:min-w-4 rail:px-1 rail:text-[10px]",
+                            )}
+                          />
+                        )}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+            {/* What the person opened lately: a section of its own after the work, not rows wedged inside it. */}
+            {rank === 0 && scope.kind === "org" && (
+              <RecentResources pathname={pathname} compact={barre} />
+            )}
+          </Fragment>
         );
       })}
     </>
